@@ -44,19 +44,95 @@ function getMaterialUrl(m) {
 }
 
 function getMaterialsFromInfo(info) {
-	const src = [];
-	if (Array.isArray(info?.materialRelas)) src.push(...info.materialRelas);
-	if (Array.isArray(info?.dtkMaterialInfoList)) src.push(...info.dtkMaterialInfoList);
-	if (Array.isArray(info?.materials)) src.push(...info.materials);
+	return materialItems(collectMaterials(info, [
+		'materialRelas',
+		'dtkMaterialInfoList',
+		'dtkMaterialList',
+		'materials'
+	]));
+}
 
+function getAnswerMaterialsFromInfo(info) {
+	return collectMaterials(info, [
+		'analysistList',
+		'analysisList',
+		'dtkAnswerMaterialList',
+		'answerMaterialRelas',
+		'answerMaterials'
+	]);
+}
+
+function collectMaterials(info, keys) {
+	return keys.flatMap(key => Array.isArray(info?.[key]) ? info[key] : []);
+}
+
+function materialItems(src) {
 	const seen = new Set();
-	return src
+	return (src || [])
 		.map(m => ({ raw: m, url: getMaterialUrl(m), title: m?.title || m?.name || m?.fileName || '' }))
 		.filter(m => {
 			if (!m.url || seen.has(m.url)) return false;
 			seen.add(m.url);
 			return true;
 		});
+}
+
+function isPptMaterial(resource) {
+	const title = String(resource?.resTitle || resource?.title || resource?.fileName || '');
+	return Number(resource?.resourceType) === 5 || /\.pptx?$/i.test(title);
+}
+
+function toPptPageUrl(path) {
+	const url = toWpStatic(path);
+	if (!url) return '';
+	return url + (url.includes('?') ? '&' : '?') + 'x-oss-process=image/rotate,0';
+}
+
+async function resolveOssMaterials(resources) {
+	const resolved = [];
+	const errors = [];
+
+	for (const resource of resources || []) {
+		if (!isPptMaterial(resource)) {
+			const item = materialItems([resource])[0];
+			if (item) resolved.push(item);
+			continue;
+		}
+
+		const pptResourceId = resource?.resourceUrl || resource?.resId || resource?.pptResourceId;
+		if (!pptResourceId) {
+			errors.push(`${resource?.title || resource?.resTitle || 'PPT'} 缺少资源 ID`);
+			continue;
+		}
+
+		try {
+			const response = await window.msykAPI.hwPptInfo({
+				pptResourceId,
+				resSource: resource?.resSource ?? 1,
+			});
+			const pages = response?.data?.sqPptConvertList;
+			if (!response || response.code !== 200 || !Array.isArray(pages) || !pages.length) {
+				throw new Error(response?.msg || 'PPT 转换图片为空');
+			}
+			pages
+				.slice()
+				.sort((a, b) => Number(a?.displayNum || 0) - Number(b?.displayNum || 0))
+				.forEach((page, index) => {
+					const url = page?.path ? toPptPageUrl(page.path) : '';
+					if (url) {
+						resolved.push({
+							raw: resource,
+							url,
+							title: `${resource?.title || resource?.resTitle || 'PPT'} 第 ${index + 1} 页`,
+						});
+					}
+				});
+		} catch (error) {
+			errors.push(`${resource?.title || resource?.resTitle || 'PPT'}: ${error?.message || error}`);
+		}
+	}
+
+	return { materials: materialItems(resolved.map(item => ({ ...item.raw, resourceUrl: item.url, title: item.title }))), errors };
 }
 
 function getMaterialViewerType(item, url) {
@@ -109,7 +185,7 @@ function loadMaterialAt(index) {
 		if (wv) wv.style.display = 'none';
 		if (empty) {
 			empty.style.display = 'block';
-			empty.textContent = '本作业没有材料';
+			empty.textContent = ctx.materialMode === 'answer' ? '未获取到答案材料' : '本作业没有题干材料';
 		}
 		updateMaterialNav();
 		return;
@@ -181,7 +257,11 @@ const ctx = {
 	dirtyFlag: {},
 	timerSec: 0,
 	materials: [],
+	questionMaterials: [],
+	answerMaterials: null,
 	materialIndex: 0,
+	materialMode: 'question',
+	debugAnswerMaterialsLoading: false,
 	debugModeEnabled: false,
 	customTimeEnabled: false,
 	customAnswerSec: 0,
@@ -352,6 +432,90 @@ function initDebugAnswerTimeControls() {
 	updateTimerDisplay();
 }
 
+function updateMaterialModeControls() {
+	const modes = $('#debugMaterialModes');
+	const label = $('#materialLabel');
+	if (modes) {
+		modes.querySelectorAll('[data-material-mode]').forEach(button => {
+			const active = button.dataset.materialMode === ctx.materialMode;
+			button.classList.toggle('active', active);
+			button.setAttribute('aria-selected', active ? 'true' : 'false');
+			button.disabled = ctx.debugAnswerMaterialsLoading;
+		});
+	}
+	if (label) label.textContent = ctx.materialMode === 'answer' ? '答案材料' : '题干材料';
+}
+
+function useMaterialCollection(mode, materials) {
+	ctx.materialMode = mode;
+	ctx.materials = Array.isArray(materials) ? materials : [];
+	ctx.materialIndex = 0;
+	updateMaterialModeControls();
+	loadMaterialAt(0);
+}
+
+async function loadDebugAnswerMaterials() {
+	if (ctx.answerMaterials) return ctx.answerMaterials;
+	if (!ctx.debugModeEnabled || !isDebugModeEnabled()) {
+		throw new Error('仅调试模式可查看未提交作业的答案材料');
+	}
+
+	const response = await window.msykAPI.getCorrectAnswers({
+		homeworkId: ctx.homeworkId,
+		modifyNum: ctx.modifyNum,
+		unitId: ctx.unitId,
+	});
+	const businessCode = String(response?.data?.code ?? '');
+	if (!response || response.code !== 200 || (businessCode && businessCode !== '10000')) {
+		throw new Error(response?.data?.message || response?.msg || '答案材料接口返回异常');
+	}
+
+	const resources = getAnswerMaterialsFromInfo(response.data);
+	const result = await resolveOssMaterials(resources);
+	result.errors.forEach(error => console.warn('[debug answer material]', error));
+	ctx.answerMaterials = result.materials;
+	return ctx.answerMaterials;
+}
+
+async function switchMaterialMode(mode) {
+	if (mode !== 'answer') {
+		useMaterialCollection('question', ctx.questionMaterials);
+		return;
+	}
+	if (ctx.debugAnswerMaterialsLoading) return;
+
+	ctx.debugAnswerMaterialsLoading = true;
+	ctx.materialMode = 'answer';
+	updateMaterialModeControls();
+	toast('正在从 OSS 获取答案材料...', 0);
+	try {
+		const materials = await loadDebugAnswerMaterials();
+		useMaterialCollection('answer', materials);
+		toast(materials.length ? `已载入 ${materials.length} 份答案材料` : '老师未上传答案材料');
+	} catch (error) {
+		useMaterialCollection('answer', []);
+		alert('获取答案材料失败: ' + (error?.message || String(error)));
+	} finally {
+		ctx.debugAnswerMaterialsLoading = false;
+		updateMaterialModeControls();
+	}
+}
+
+function initDebugMaterialControls() {
+	const modes = $('#debugMaterialModes');
+	if (!modes) return;
+	modes.hidden = !ctx.debugModeEnabled;
+	if (!ctx.debugModeEnabled) return;
+	if (!modes.__debugMaterialModesBound) {
+		modes.__debugMaterialModesBound = true;
+		modes.addEventListener('click', event => {
+			const button = event.target.closest('[data-material-mode]');
+			if (button) switchMaterialMode(button.dataset.materialMode);
+		});
+	}
+	updateMaterialModeControls();
+}
+
 
 function getCards() {
 	const d = ctx.info || {};
@@ -363,11 +527,52 @@ function getSavedStudentAnswer(question) {
 		question?.studentAnswer,
 		question?.savedAnswer,
 		question?.studentAnswerValue,
+		question?.stuAnswer,
 	];
 	for (const value of candidates) {
 		if (value !== undefined && value !== null && String(value) !== '') return value;
 	}
 	return '';
+}
+
+function decodeStoredFillBlankArray(value, depth = 0) {
+	if (depth > 3 || value === null || value === undefined) return null;
+	if (Array.isArray(value)) return value.map(item => String(item ?? ''));
+	if (typeof value === 'object') {
+		for (const key of ['studentBlankList', 'stuBlankList', 'studentAnswerList', 'blankList', 'answers', 'value']) {
+			if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+			const decoded = decodeStoredFillBlankArray(value[key], depth + 1);
+			if (decoded) return decoded;
+		}
+		return null;
+	}
+
+	const text = String(value).trim();
+	if (!text) return null;
+	try {
+		const parsed = JSON.parse(text);
+		if (parsed !== value) return decodeStoredFillBlankArray(parsed, depth + 1);
+	} catch {}
+	return null;
+}
+
+function normalizeSavedFillBlankAnswer(question, studentAnswer) {
+	for (const key of ['studentBlankList', 'stuBlankList', 'studentAnswerList']) {
+		const decoded = decodeStoredFillBlankArray(question?.[key]);
+		if (decoded) return decoded.some(value => value !== '') ? JSON.stringify(decoded) : '';
+	}
+
+	const decodedAnswer = decodeStoredFillBlankArray(studentAnswer);
+	if (decodedAnswer) {
+		return decodedAnswer.some(value => value !== '') ? JSON.stringify(decodedAnswer) : '';
+	}
+
+	// The official client uses blankList for display, but only after studentAnswer
+	// confirms that this student has a saved answer.
+	if (studentAnswer !== '' && Array.isArray(question?.blankList)) {
+		return JSON.stringify(question.blankList.map(value => String(value ?? '')));
+	}
+	return studentAnswer === '' ? '' : JSON.stringify(parseAnswerArray(studentAnswer));
 }
 
 function cardFields(q, idx) {
@@ -382,9 +587,7 @@ function cardFields(q, idx) {
 	const questionId = q.questionId || q.resId || q.questionResId || '';
 	const studentAnswer = getSavedStudentAnswer(q);
 	const existingAnswer = qt === QT.TIANKONG
-		&& studentAnswer !== ''
-		&& Array.isArray(q.blankList)
-		? JSON.stringify(q.blankList.map(value => String(value ?? '')))
+		? normalizeSavedFillBlankAnswer(q, studentAnswer)
 		: studentAnswer;
 	return {
 		serialNumber: sn,
@@ -531,6 +734,10 @@ function parseAnswerArray(value) {
 	try {
 		const parsed = JSON.parse(text);
 		if (Array.isArray(parsed)) return parsed.map(v => String(v ?? ''));
+		if (parsed !== value && (typeof parsed === 'string' || (parsed && typeof parsed === 'object'))) {
+			const decoded = decodeStoredFillBlankArray(parsed);
+			if (decoded) return decoded;
+		}
 	} catch {}
 	return [text];
 }
@@ -1029,13 +1236,15 @@ async function boot() {
 	});
 	const restoredDraftCount = restoreLocalDraftFallback();
 	$('#title').textContent = ctx.info.homeworkName || '做作业';
-	ctx.materials = getMaterialsFromInfo(ctx.info);
+	ctx.questionMaterials = getMaterialsFromInfo(ctx.info);
+	ctx.materials = ctx.questionMaterials;
 	ctx.materialIndex = 0;
 	loadMaterialAt(0);
 	renderQuestions();
 	if (restoredDraftCount) toast(`已恢复本机保存的 ${restoredDraftCount} 道答案`, 3000);
 	await refreshTime();
 	initDebugAnswerTimeControls();
+	initDebugMaterialControls();
 	if (ctx.timerInterval) clearInterval(ctx.timerInterval);
 	ctx.timerInterval = setInterval(() => {
 		ctx.timerSec++;

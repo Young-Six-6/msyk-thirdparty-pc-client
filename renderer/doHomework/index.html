@@ -33,7 +33,13 @@
   <div class="main">
     <div class="pane left">
       <div class="paneTitle materialTitle">
-        <span class="materialLabel">材料</span>
+        <div class="materialHeading">
+          <span id="materialLabel" class="materialLabel">材料</span>
+          <div id="debugMaterialModes" class="materialModes" role="tablist" aria-label="材料类型" hidden>
+            <button class="materialModeBtn active" type="button" role="tab" data-material-mode="question" aria-selected="true">题干</button>
+            <button class="materialModeBtn" type="button" role="tab" data-material-mode="answer" aria-selected="false">答案</button>
+          </div>
+        </div>
         <div id="materialNav" class="materialNav" style="display:none;">
           <button id="prevMaterialBtn" class="btn" type="button">上一张</button>
           <span id="materialIndicator">1 / 1</span>
