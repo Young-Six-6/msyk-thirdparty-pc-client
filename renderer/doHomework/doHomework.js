@@ -363,7 +363,7 @@ function initDebugAnswerTimeControls() {
 	if (!panel || !enabled || !input || !fillCorrect) return;
 
 	if (!ctx.debugModeEnabled) {
-		panel.style.display = 'none';
+		panel.hidden = true;
 		ctx.customTimeEnabled = false;
 		enabled.checked = false;
 		input.disabled = true;
@@ -372,7 +372,7 @@ function initDebugAnswerTimeControls() {
 		return;
 	}
 
-	panel.style.display = 'inline-flex';
+	panel.hidden = false;
 	fillCorrect.disabled = false;
 
 	let storedEnabled = false;

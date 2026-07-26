@@ -85,4 +85,99 @@
     isMobile: isMobileDevice,
   });
   root.msykAPI = api;
+
+  function installAndroidTouchFeedback() {
+    const interactiveSelector = [
+      'button:not([disabled])',
+      '[role="button"]:not([aria-disabled="true"])',
+      'a[href]',
+      '.clickable',
+    ].join(',');
+    const activeRipples = new Map();
+
+    const releaseRipple = (pointerId) => {
+      const entry = activeRipples.get(pointerId);
+      if (!entry) return;
+      activeRipples.delete(pointerId);
+
+      const release = () => {
+        if (!entry.ripple.isConnected) return;
+        entry.ripple.classList.add('released');
+        setTimeout(() => {
+          entry.ripple.remove();
+          const hasRipple = Array.from(entry.control.children)
+            .some((item) => item.classList.contains('md3-ripple'));
+          if (hasRipple) return;
+          entry.control.classList.remove('md3-ripple-host');
+          if (entry.positionAdjusted && entry.control.style.position === 'relative') {
+            entry.control.style.position = entry.previousInlinePosition;
+          }
+        }, 240);
+      };
+      const minimumVisibleTime = 160;
+      const delay = Math.max(0, minimumVisibleTime - (performance.now() - entry.startedAt));
+      setTimeout(release, delay);
+    };
+
+    document.documentElement.classList.add('md3-native-touch');
+    document.addEventListener('pointerdown', (event) => {
+      if (!event.isPrimary || event.button > 0) return;
+
+      const origin = event.target instanceof Element ? event.target : event.target?.parentElement;
+      const control = origin?.closest?.(interactiveSelector);
+      if (!control
+        || control.matches('[disabled], [aria-disabled="true"]')
+        || origin.closest('[disabled], [aria-disabled="true"]')
+        || origin.closest('input, textarea, select, [contenteditable="true"]')
+        || control.closest('.primary-tabbar, .tabbar')) return;
+
+      const rect = control.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      const radius = Math.max(
+        Math.hypot(x, y),
+        Math.hypot(rect.width - x, y),
+        Math.hypot(x, rect.height - y),
+        Math.hypot(rect.width - x, rect.height - y),
+      );
+      const ripple = document.createElement('span');
+      ripple.className = 'md3-ripple';
+      ripple.setAttribute('aria-hidden', 'true');
+      ripple.style.left = `${x}px`;
+      ripple.style.top = `${y}px`;
+      ripple.style.setProperty('--md3-ripple-size', `${radius * 2}px`);
+
+      const previousInlinePosition = control.style.position;
+      const positionAdjusted = getComputedStyle(control).position === 'static';
+      if (positionAdjusted) {
+        control.style.position = 'relative';
+      }
+      control.classList.add('md3-ripple-host');
+      control.appendChild(ripple);
+      activeRipples.set(event.pointerId, {
+        control,
+        ripple,
+        positionAdjusted,
+        previousInlinePosition,
+        startedAt: performance.now(),
+      });
+      requestAnimationFrame(() => {
+        if (ripple.isConnected) ripple.classList.add('expanded');
+      });
+    }, { passive: true });
+
+    document.addEventListener('pointerup', (event) => releaseRipple(event.pointerId), { passive: true });
+    document.addEventListener('pointercancel', (event) => releaseRipple(event.pointerId), { passive: true });
+    root.addEventListener('blur', () => {
+      Array.from(activeRipples.keys()).forEach(releaseRipple);
+    });
+  }
+
+  const isAndroidShell = isMobileDevice
+    && (/MSYK-Android/i.test(String(root.navigator?.userAgent || ''))
+      || Boolean(root.MSYK_ANDROID)
+      || runtime === 'native');
+  if (isAndroidShell) installAndroidTouchFeedback();
 })(window);

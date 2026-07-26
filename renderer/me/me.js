@@ -45,10 +45,6 @@ const $ = (s) => document.querySelector(s);
   }
 })();
 
-$('#backBtn')?.addEventListener('click', () => {
-  window.PrimaryPageTransition.navigate('home');
-});
-
 $('#logout')?.addEventListener('click', async () => {
   await window.msykAPI.apiLogout();
   window.PrimaryPageTransition.open('../login/index.html');

@@ -62,6 +62,15 @@
     if (url) location.replace(url.href);
   }
 
+  function updateTabIndicator() {
+    const activeButton = tabbar.querySelector('.primary-tab.active');
+    if (!activeButton) return;
+    const barRect = tabbar.getBoundingClientRect();
+    const buttonRect = activeButton.getBoundingClientRect();
+    const indicatorX = buttonRect.left - barRect.left + (buttonRect.width - 64) / 2;
+    tabbar.style.setProperty('--primary-tab-indicator-x', `${indicatorX}px`);
+  }
+
   async function handleApiRequest(event, message) {
     const { id, method, args } = message;
     let result;
@@ -95,6 +104,7 @@
       if (active) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
+    requestAnimationFrame(updateTabIndicator);
     frames.forEach((frame, page) => {
       const active = page === target;
       frame.toggleAttribute('inert', !active);
@@ -144,5 +154,6 @@
     frame.src = frame.dataset.src;
   });
 
+  window.addEventListener('resize', updateTabIndicator);
   render(pages[currentIndex], false);
 })();

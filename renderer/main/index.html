@@ -5,12 +5,13 @@
   <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover">
   <title>没师有课</title>
   <link rel="stylesheet" href="../common/theme.css">
-  <link rel="stylesheet" href="./main.css?v=1.3.0">
+  <link rel="stylesheet" href="./main.css?v=1.4.0">
+  <link rel="stylesheet" href="../common/material3-mobile.css">
   <script src="../common/theme.js"></script>
   <script>window.Theme?.initTheme();</script>
-  <script defer src="../common/native-android.js?v=1.3.0"></script>
-  <script defer src="../common/platform.js?v=1.3.0"></script>
-  <script defer src="./main.js?v=1.3.0"></script>
+  <script defer src="../common/native-android.js?v=1.4.0"></script>
+  <script defer src="../common/platform.js?v=1.4.0"></script>
+  <script defer src="./main.js?v=1.4.0"></script>
 </head>
 <body data-page="main">
   <main class="primary-viewport">
@@ -23,10 +24,10 @@
   </main>
 
   <nav class="primary-tabbar" id="primaryTabbar" aria-label="主导航">
-    <button class="primary-tab active" data-go="home" aria-current="page">主页</button>
-    <button class="primary-tab" data-go="homework">作业</button>
-    <button class="primary-tab" data-go="score">成绩</button>
-    <button class="primary-tab" data-go="me">我的</button>
+    <button class="primary-tab active" data-go="home" aria-current="page"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 22V12h6v10"/></svg></span><span>主页</span></button>
+    <button class="primary-tab" data-go="homework"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3"/><rect width="6" height="4" x="9" y="3" rx="2"/><path d="M9 12h6M9 16h6"/></svg></span><span>作业</span></button>
+    <button class="primary-tab" data-go="score"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span><span>成绩</span></button>
+    <button class="primary-tab" data-go="me"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></svg></span><span>我的</span></button>
   </nav>
 </body>
 </html>

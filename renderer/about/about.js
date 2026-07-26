@@ -5,7 +5,7 @@ const $ = (s) => document.querySelector(s);
 (async () => {
 
     const appName = "没师有课";
-    const appVersion = "v1.3.0";
+    const appVersion = "v1.4.0";
 
     $("#appName").textContent = appName;
     $("#appVersion").textContent = appVersion;
