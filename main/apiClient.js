@@ -220,6 +220,7 @@ class ApiClient {
       ip: '',
       userName: '',
       realName: '',
+      userType: null,
       gradeCode: '',
       gradeName: '',
     };
@@ -238,6 +239,7 @@ class ApiClient {
         ip: '',
         userName: '',
         realName: '',
+        userType: null,
         gradeCode: '',
         gradeName: '',
       };
@@ -289,6 +291,18 @@ class ApiClient {
       throw new Error(data.message || data.msg || `padLogin code=${code}`);
     }
 
+    const info = data.InfoMap || data.infoMap || data.data?.InfoMap || data.data?.infoMap || {};
+    const userTypeValue =
+      info.userType ??
+      data.userType ??
+      data.data?.userType;
+    const userType = userTypeValue === undefined || userTypeValue === null || userTypeValue === ''
+      ? null
+      : Number(userTypeValue);
+    if (userType !== null && userType !== 1) {
+      throw new Error('本应用仅支持学生账号，请使用学生账号登录');
+    }
+
     const serverSign =
       data.serverSign || data.sign || data.data?.serverSign || data.data?.sign || '';
     if (!serverSign) throw new Error('padLogin 缺少 serverSign');
@@ -296,8 +310,6 @@ class ApiClient {
     const sessionSign = decodeServerSignToSessionSign(serverSign, this.publicKey64);
 
     // 登录态字段
-    const info = data.InfoMap || data.infoMap || data.data?.InfoMap || data.data?.infoMap || {};
-
     // studentId 在 InfoMap.id
     const studentId =
       info.id ||
@@ -353,6 +365,7 @@ class ApiClient {
       ip,
       userName: userNameOut,
       realName,
+      userType,
       gradeCode,
       gradeName,
       macAddress,
