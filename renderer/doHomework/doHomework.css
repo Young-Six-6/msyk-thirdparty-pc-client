@@ -214,19 +214,26 @@ body{
 
 .optGroup{
   display:flex;
-  flex-wrap:wrap;
-  gap:8px;
+  flex-wrap:nowrap;
+  gap:clamp(2px, 1vw, 8px);
+  width:100%;
+  min-width:0;
 }
 
 .optLabel{
   display:flex;
+  flex:1 1 0;
   align-items:center;
-  gap:6px;
-  padding:6px 12px;
+  justify-content:center;
+  gap:clamp(2px, .8vw, 6px);
+  min-width:0;
+  padding:6px clamp(2px, 1.4vw, 12px);
   border-radius:8px;
   border:1px solid var(--border);
   cursor:pointer;
-  font-size:13px;
+  font-size:clamp(10px, 2.8vw, 13px);
+  white-space:nowrap;
+  overflow:hidden;
   transition: background .12s;
   user-select:none;
 }

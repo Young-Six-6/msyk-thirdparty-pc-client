@@ -419,21 +419,47 @@
       .teacherMessage { color: #c8d8f0 !important; }
     `;
 
-    function injectDarkCss() {
+    const QUESTION_CARD_LAYOUT_CSS = `
+      .right-answer-my {
+        display: flex !important;
+        flex-wrap: nowrap !important;
+        width: 100% !important;
+        min-width: 0 !important;
+        gap: clamp(2px, 1.5vw, 8px) !important;
+      }
+      .right-answer-my span[class^="option"],
+      .right-answer-my span[class*=" option"] {
+        flex: 1 1 0 !important;
+        min-width: 0 !important;
+        width: auto !important;
+        box-sizing: border-box !important;
+        padding-inline: clamp(2px, 1.5vw, 8px) !important;
+        font-size: clamp(10px, 3vw, 14px) !important;
+        white-space: nowrap !important;
+        overflow: hidden !important;
+        text-overflow: ellipsis !important;
+        text-align: center !important;
+      }
+    `;
+
+    function injectViewerCss() {
       const theme = window.Theme?.getTheme?.() || 'dark';
-      if (theme !== 'dark') return;
       let cur = '';
       try { cur = wv.getURL ? wv.getURL() : ''; } catch {}
       const isMaterial = /msyk\.wpstatic\.cn\/squirrel\/information\//.test(cur);
       const isQuestionCard = /www\.msyk\.cn\/webview\//.test(cur);
       if (!isMaterial && !isQuestionCard) return;
-      const css = BASE_DARK_CSS + (isQuestionCard ? QUESTION_CARD_EXTRA_CSS : '');
+      let css = isQuestionCard ? QUESTION_CARD_LAYOUT_CSS : '';
+      if (theme === 'dark') {
+        css += BASE_DARK_CSS + (isQuestionCard ? QUESTION_CARD_EXTRA_CSS : '');
+      }
+      if (!css) return;
       wv.insertCSS(css).catch(() => {});
     }
 
-    wv.addEventListener('dom-ready',          injectDarkCss);
-    wv.addEventListener('did-navigate',       injectDarkCss);
-    wv.addEventListener('did-navigate-in-page', injectDarkCss);
+    wv.addEventListener('dom-ready',          injectViewerCss);
+    wv.addEventListener('did-navigate',       injectViewerCss);
+    wv.addEventListener('did-navigate-in-page', injectViewerCss);
 
     /* ====== 返回 ====== */
     async function goBack() {
