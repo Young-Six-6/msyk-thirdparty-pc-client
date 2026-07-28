@@ -101,6 +101,34 @@
     return invoke('uploadStudyCircleMediaFinish', { uploadId }, 180000);
   }
 
+  async function replaceOssToolkitImage(payload = {}) {
+    const base64 = String(payload.base64 || '');
+    if (!base64) return { code: 500, msg: '替换图片为空' };
+
+    const uploadId = `${Date.now()}-${++sequence}`;
+    const metadata = { ...payload, uploadId, expectedLength: base64.length };
+    delete metadata.base64;
+    reportUploadProgress('正在准备替换...', 0);
+
+    let result = await invoke('ossToolkitReplaceStart', metadata);
+    if (!result || result.code !== 200) return result;
+    const chunkCount = Math.ceil(base64.length / UPLOAD_CHUNK_SIZE);
+    for (let index = 0; index < chunkCount; index++) {
+      const start = index * UPLOAD_CHUNK_SIZE;
+      result = await invoke('ossToolkitReplaceChunk', {
+        uploadId,
+        chunk: base64.slice(start, start + UPLOAD_CHUNK_SIZE),
+      });
+      if (!result || result.code !== 200) return result;
+      reportUploadProgress(
+        `正在准备替换 ${Math.round(((index + 1) / chunkCount) * 100)}%`,
+        Math.round(((index + 1) / chunkCount) * 100)
+      );
+    }
+    reportUploadProgress('正在替换并校验...', 100);
+    return invoke('ossToolkitReplaceFinish', { uploadId }, 240000);
+  }
+
   bridge.onmessage = (event) => {
     let response = null;
     try {
@@ -534,6 +562,10 @@
     checkHomeworkEndTime: (payload) => invoke('checkHomeworkEndTime', payload),
     getHomeworkCardInfo: (payload) => invoke('getHomeworkCardInfo', payload),
     getCorrectAnswers: (payload) => invoke('getCorrectAnswers', payload),
+    ossToolkitLoad: (payload) => invoke('ossToolkitLoad', payload, 180000),
+    ossToolkitReplace: replaceOssToolkitImage,
+    ossToolkitCheck: (payload) => invoke('ossToolkitCheck', payload, 90000),
+    ossToolkitDownload: (payload) => invoke('ossToolkitDownload', payload),
     getHomeworkTime: (payload) => invoke('getHomeworkTime', payload),
     saveCardAnswer: (payload) => invoke('saveCardAnswer', payload),
     saveCardAnswerObjectives: (payload) => invoke('saveCardAnswerObjectives', payload),

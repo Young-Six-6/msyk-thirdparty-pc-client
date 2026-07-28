@@ -99,6 +99,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   checkHomeworkEndTime: (payload) => ipcRenderer.invoke('hw:checkHomeworkEndTime', payload),
   getHomeworkCardInfo: (payload) => ipcRenderer.invoke('hw:getHomeworkCardInfo', payload),
   getCorrectAnswers: (payload) => ipcRenderer.invoke('hw:getCorrectAnswers', payload),
+  ossToolkitLoad: (payload) => ipcRenderer.invoke('ossToolkit:load', payload),
+  ossToolkitReplace: (payload) => ipcRenderer.invoke('ossToolkit:replace', payload),
+  ossToolkitCheck: (payload) => ipcRenderer.invoke('ossToolkit:check', payload),
+  ossToolkitDownload: (payload) => ipcRenderer.invoke('ossToolkit:download', payload),
   getHomeworkTime: (payload) => ipcRenderer.invoke('hw:getHomeworkTime', payload),
 
   saveBitmap: (payload) => ipcRenderer.invoke('hw:saveBitmap', payload),

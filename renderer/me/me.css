@@ -1,6 +1,7 @@
 /* 删掉原来的 :root{...} 块 */
 
 * { box-sizing: border-box }
+[hidden] { display: none !important }
 body {
   margin: 0;
   font-family: sans-serif;

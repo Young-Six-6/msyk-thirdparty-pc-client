@@ -347,6 +347,43 @@ function registerApiIpc(ipcMain, apiClient) {
     }
   });
 
+  ipcMain.handle('ossToolkit:load', async (event, payload = {}) => {
+    try {
+      if (!readStore().debugMode) return { code: 403, msg: '仅调试模式可用' };
+      return { code: 200, data: await apiClient.loadOssToolkit(payload) };
+    } catch (e) {
+      return { code: 500, msg: e?.message || String(e) };
+    }
+  });
+
+  ipcMain.handle('ossToolkit:replace', async (event, payload = {}) => {
+    try {
+      if (!readStore().debugMode) return { code: 403, msg: '仅调试模式可用' };
+      return { code: 200, data: await apiClient.replaceOssToolkitImage(payload) };
+    } catch (e) {
+      return { code: 500, msg: e?.message || String(e) };
+    }
+  });
+
+  ipcMain.handle('ossToolkit:check', async (event, payload = {}) => {
+    try {
+      if (!readStore().debugMode) return { code: 403, msg: '仅调试模式可用' };
+      return { code: 200, data: await apiClient.checkOssToolkitImage(payload) };
+    } catch (e) {
+      return { code: 500, msg: e?.message || String(e) };
+    }
+  });
+
+  ipcMain.handle('ossToolkit:download', async (event, payload = {}) => {
+    try {
+      if (!readStore().debugMode) return { code: 403, msg: '仅调试模式可用' };
+      event.sender.downloadURL(apiClient.getOssToolkitDownloadUrl(payload));
+      return { code: 200 };
+    } catch (e) {
+      return { code: 500, msg: e?.message || String(e) };
+    }
+  });
+
   ipcMain.handle('hw:getHomeworkTime', async (event, payload = {}) => {
     try {
       const { homeworkId, studentId, unitId } = payload;

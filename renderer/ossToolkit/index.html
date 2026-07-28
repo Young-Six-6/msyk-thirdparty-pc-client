@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover">
+  <title>OSS_ToolKit</title>
+  <link rel="stylesheet" href="../common/theme.css">
+  <link rel="stylesheet" href="../common/responsive.css">
+  <link rel="stylesheet" href="../common/material3-mobile.css">
+  <link rel="stylesheet" href="./ossToolkit.css">
+</head>
+<body data-page="oss-toolkit">
+  <header class="tool-topbar">
+    <button class="icon-btn" id="backBtn" type="button" aria-label="返回" title="返回">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M19 12H5M12 19l-7-7 7-7"></path>
+      </svg>
+    </button>
+    <div class="tool-title">
+      <strong>OSS_ToolKit</strong>
+      <span>调试模式</span>
+    </div>
+  </header>
+
+  <main class="tool-main">
+    <section class="query-section" aria-labelledby="queryTitle">
+      <div class="section-heading">
+        <div>
+          <h1 id="queryTitle">作业图片</h1>
+          <p>输入作业 ID，读取学生答案、作业材料和答案图片。</p>
+        </div>
+      </div>
+      <form class="query-form" id="queryForm">
+        <label class="homework-field">
+          <span>作业 ID</span>
+          <input id="homeworkId" name="homeworkId" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="例如 9918189" required>
+        </label>
+        <button class="primary-btn" id="loadBtn" type="submit">读取</button>
+      </form>
+    </section>
+
+    <section class="results-section" aria-live="polite">
+      <div class="results-head">
+        <div>
+          <h2 id="homeworkName">尚未读取作业</h2>
+          <p id="resultSummary">输入作业 ID 后开始。</p>
+        </div>
+        <div class="segmented" id="categoryFilter" role="group" aria-label="图片类型">
+          <button class="segment active" type="button" data-filter="all" aria-pressed="true">全部</button>
+          <button class="segment" type="button" data-filter="student" aria-pressed="false">学生答案</button>
+          <button class="segment" type="button" data-filter="material" aria-pressed="false">材料与答案</button>
+        </div>
+      </div>
+
+      <div class="notice" id="notice" hidden></div>
+      <div class="loading" id="loading" hidden>
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="loadingText">正在读取作业与附件信息...</span>
+      </div>
+      <div class="image-list" id="imageList"></div>
+      <div class="empty-state" id="emptyState">
+        <strong>暂无图片</strong>
+        <span>读取作业后，图片会按来源列在这里。</span>
+      </div>
+    </section>
+  </main>
+
+  <dialog class="preview-dialog" id="previewDialog">
+    <div class="dialog-head">
+      <div>
+        <strong id="previewTitle">图片预览</strong>
+        <span id="previewCategory"></span>
+      </div>
+      <button class="icon-btn" id="previewClose" type="button" aria-label="关闭" title="关闭">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg>
+      </button>
+    </div>
+    <div class="preview-stage">
+      <img id="previewImage" alt="OSS 图片预览">
+    </div>
+    <div class="preview-key" id="previewKey"></div>
+    <div class="dialog-actions">
+      <button class="secondary-btn" id="openOriginalBtn" type="button">浏览器打开</button>
+      <button class="primary-btn" id="replaceFromPreviewBtn" type="button">替换图片</button>
+    </div>
+  </dialog>
+
+  <dialog class="replace-dialog" id="replaceDialog">
+    <div class="dialog-head">
+      <div>
+        <strong>确认替换</strong>
+        <span>远程对象会在上传后进行 SHA256 回读校验。</span>
+      </div>
+      <button class="icon-btn" id="replaceClose" type="button" aria-label="关闭" title="关闭">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg>
+      </button>
+    </div>
+    <div class="replace-preview">
+      <img id="replacementPreview" alt="待上传图片预览">
+      <div>
+        <strong id="replacementName"></strong>
+        <span id="replacementSize"></span>
+      </div>
+    </div>
+    <dl class="replace-target">
+      <dt>目标</dt>
+      <dd id="replacementTarget"></dd>
+      <dt>远程 Key</dt>
+      <dd id="replacementKey"></dd>
+    </dl>
+    <div class="danger-note">此操作会覆盖远程同名图片，无法在本工具内撤销。</div>
+    <div class="dialog-actions">
+      <button class="secondary-btn" id="replaceCancel" type="button">取消</button>
+      <button class="danger-btn" id="replaceConfirm" type="button">确认替换</button>
+    </div>
+  </dialog>
+
+  <input id="imagePicker" type="file" accept=".jpg,.jpeg,.png,.gif,.bmp,.webp,.tif,.tiff,image/*" hidden>
+  <div class="snackbar" id="snackbar" role="status" hidden></div>
+
+  <script src="../common/theme.js"></script>
+  <script src="../common/native-android.js?v=1.4.1"></script>
+  <script src="../common/platform.js?v=1.4.1"></script>
+  <script src="./ossToolkit.js?v=1.4.1"></script>
+</body>
+</html>

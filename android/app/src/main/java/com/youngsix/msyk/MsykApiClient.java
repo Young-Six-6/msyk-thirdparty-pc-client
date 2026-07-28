@@ -1,5 +1,6 @@
 package com.youngsix.msyk;
 
+import android.app.DownloadManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -12,6 +13,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.StringReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -21,10 +23,14 @@ import java.security.MessageDigest;
 import java.security.PublicKey;
 import java.security.spec.X509EncodedKeySpec;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -33,6 +39,9 @@ import java.util.zip.GZIPInputStream;
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+
+import org.xmlpull.v1.XmlPullParser;
+import org.xmlpull.v1.XmlPullParserFactory;
 
 final class MsykApiClient {
     private static final String BASE_URL = "https://padapp.msyk.cn";
@@ -45,6 +54,7 @@ final class MsykApiClient {
     private static final String OSS_ENDPOINT = "oss-cn-shanghai.aliyuncs.com";
     private static final String OSS_PUBLIC_BASE = "https://msyk.wpstatic.cn/";
     private static final int MAX_UPLOAD_BASE64_LENGTH = 80 * 1024 * 1024;
+    private static final int MAX_TOOLKIT_IMAGE_BYTES = 25 * 1024 * 1024;
     private static final long PENDING_UPLOAD_TTL_MS = 5 * 60 * 1000L;
 
     private final SharedPreferences preferences;
@@ -210,6 +220,21 @@ final class MsykApiClient {
                 return homeworkCardInfo(payload);
             case "getCorrectAnswers":
                 return correctAnswers(payload);
+            case "ossToolkitLoad":
+                return ossToolkitLoad(payload);
+            case "ossToolkitReplace":
+                return replaceOssToolkitImage(payload);
+            case "ossToolkitReplaceStart":
+                payload.put("uploadTarget", "ossToolkit");
+                return startHomeworkMediaUpload(payload);
+            case "ossToolkitReplaceChunk":
+                return appendHomeworkMediaChunk(payload);
+            case "ossToolkitReplaceFinish":
+                return finishHomeworkMediaUpload(payload);
+            case "ossToolkitCheck":
+                return checkOssToolkitImage(payload);
+            case "ossToolkitDownload":
+                return downloadOssToolkitImage(payload);
             case "getHomeworkTime":
                 return wrap(postSigned("/ws/common/homework/homeworkStatus/getTime", params(
                         "homeworkId", required(payload, "homeworkId"),
@@ -1068,6 +1093,10 @@ final class MsykApiClient {
             upload.metadata.remove("uploadTarget");
             return uploadStudyCircleMedia(upload.metadata);
         }
+        if ("ossToolkit".equals(upload.metadata.optString("uploadTarget"))) {
+            upload.metadata.remove("uploadTarget");
+            return replaceOssToolkitImage(upload.metadata);
+        }
         return uploadHomeworkMedia(upload.metadata);
     }
 
@@ -1117,6 +1146,622 @@ final class MsykApiClient {
         connection.disconnect();
         if (status < 200 || status >= 300) {
             throw new IllegalStateException("OSS上传失败 HTTP " + status + ": " + raw.replaceAll("\\s+", " "));
+        }
+    }
+
+    private JSONObject ossToolkitLoad(JSONObject payload) throws Exception {
+        requireDebugMode();
+        String homeworkId = required(payload, "homeworkId").trim();
+        if (!homeworkId.matches("\\d+")) throw new IllegalArgumentException("作业 ID 必须是数字");
+        return ok(loadOssToolkitData(homeworkId, payload.optBoolean("includeDirectories", true)));
+    }
+
+    private JSONObject loadOssToolkitData(String homeworkId, boolean includeDirectories) throws Exception {
+        JSONObject homework = requireBusiness(postSigned(
+                "/ws/common/homework/homeworkStatus",
+                params(
+                        "homeworkId", homeworkId,
+                        "modifyNum", "0",
+                        "userId", requireSession("studentId"),
+                        "unitId", requireSession("unitId"))),
+                "获取作业");
+        JSONObject card = new JSONObject();
+        try {
+            card = requireBusiness(postSigned(
+                    "/ws/teacher/homeworkCard/getHomeworkCardInfo",
+                    params(
+                            "homeworkId", homeworkId,
+                            "studentId", requireSession("studentId"),
+                            "modifyNum", "0",
+                            "unitId", requireSession("unitId"))),
+                    "获取答题卡");
+        } catch (Exception ignored) {
+        }
+
+        List<JSONObject> homeworkSources = objectSources(homework);
+        List<JSONObject> cardSources = objectSources(card);
+        List<JSONObject> resources = collectArrays(homeworkSources, "resourceList");
+        Map<String, QuestionMeta> questionMap = questionMap(resources);
+        LinkedHashMap<String, JSONObject> items = new LinkedHashMap<>();
+        List<String> materialUrls = new ArrayList<>();
+
+        for (JSONObject entry : collectArrays(homeworkSources, "studentHomeworkAnswers")) {
+            addOssToolkitItem(items, "学生答案", questionLabel("学生答案", entry, questionMap),
+                    firstJsonValue(entry, "pictureUrl", "url", "resourceUrl", "picUrl"));
+        }
+        for (JSONObject entry : collectArrays(homeworkSources, "studentAnswerList")) {
+            String bitId = firstNonEmpty(
+                    jsonString(entry, "bitmapId"),
+                    jsonString(entry, "bitId"),
+                    "-1");
+            addOssToolkitItem(items, "学生答案",
+                    questionLabel("学生图片", entry, questionMap) + " · bit=" + bitId,
+                    firstJsonValue(entry, "pictureUrl", "url", "resourceUrl", "picUrl"));
+        }
+        for (JSONObject resource : resources) {
+            JSONArray uploaded = resource.optJSONArray("upLoadPicList");
+            if (uploaded == null) continue;
+            for (int index = 0; index < uploaded.length(); index++) {
+                JSONObject entry = uploaded.optJSONObject(index);
+                if (entry == null) continue;
+                addOssToolkitItem(items, "学生答案",
+                        "学生上传 · 题" + value(resource, "orderNum", "?"),
+                        firstJsonValue(entry, "url", "pictureUrl", "resourceUrl", "picUrl"));
+            }
+        }
+        for (JSONObject entry : collectArrays(cardSources, "homeworkCardList")) {
+            addOssToolkitItem(items, "学生答案",
+                    "答题卡图片 · 题" + firstNonEmpty(
+                            jsonString(entry, "orderNum"),
+                            jsonString(entry, "serialNumber"),
+                            "?"),
+                    firstJsonValue(entry, "pictureUrl", "url"));
+        }
+
+        if (!containsCategory(items, "学生答案")) {
+            for (JSONObject resource : resources) {
+                String resourceId = firstNonEmpty(
+                        jsonString(resource, "resId"),
+                        jsonString(resource, "resourceId"));
+                if (resourceId.isEmpty()) continue;
+                try {
+                    JSONObject answer = requireBusiness(postSigned(
+                            "/ws/student/homework/studentHomework/getHomeworkAnswer",
+                            params(
+                                    "homeworkId", homeworkId,
+                                    "resourceId", resourceId,
+                                    "studentId", requireSession("studentId"),
+                                    "unitId", requireSession("unitId"),
+                                    "modifyNum", value(homework, "modifyNum", "0"))),
+                            "读取逐题答案");
+                    List<JSONObject> answerSources = objectSources(answer);
+                    List<JSONObject> candidates = collectArrays(
+                            answerSources, "studentHomeworkAnswers", "studentAnswerList", "answerList");
+                    if (candidates.isEmpty()) candidates = answerSources;
+                    for (JSONObject entry : candidates) {
+                        String raw = firstJsonValue(
+                                entry, "pictureUrl", "url", "resourceUrl", "picUrl", "answer");
+                        for (String part : raw.split(",")) {
+                            addOssToolkitItem(items, "学生答案",
+                                    "逐题答案 · 题" + value(resource, "orderNum", "?"), part);
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        for (JSONObject entry : collectArrays(cardSources, "materialRelas")) {
+            String raw = jsonString(entry, "resourceUrl");
+            materialUrls.add(raw);
+            addOssToolkitItem(items, "作业材料",
+                    "材料 · " + value(entry, "title", "未命名"), raw);
+        }
+        for (JSONObject entry : collectArrays(cardSources, "analysistList")) {
+            String raw = jsonString(entry, "resourceUrl");
+            materialUrls.add(raw);
+            addOssToolkitItem(items, "作业答案",
+                    "答案/解析 · " + value(entry, "title", "未命名"), raw);
+        }
+        for (JSONObject resource : resources) {
+            String raw = firstJsonValue(resource, "resourceUrl", "url", "pictureUrl");
+            materialUrls.add(raw);
+            addOssToolkitItem(items, "作业材料",
+                    "题目资源 · 题" + value(resource, "orderNum", "?") + " · "
+                            + firstNonEmpty(
+                                    jsonString(resource, "resTitle"),
+                                    jsonString(resource, "title"),
+                                    "未命名"),
+                    raw);
+        }
+
+        if (includeDirectories) {
+            Set<String> prefixes = materialDirectoryPrefixes(materialUrls);
+            if (!prefixes.isEmpty()) {
+                try {
+                    JSONObject credentials = fetchOssToolkitCredentials(false);
+                    for (String prefix : prefixes) {
+                        for (String key : listOssDirectory(prefix, credentials)) {
+                            addOssToolkitItem(items, "目录图片",
+                                    "目录文件 · " + key.substring(key.lastIndexOf('/') + 1),
+                                    OSS_PUBLIC_BASE + key);
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        String homeworkName = "";
+        List<JSONObject> allSources = new ArrayList<>(homeworkSources);
+        allSources.addAll(cardSources);
+        for (JSONObject source : allSources) {
+            homeworkName = firstNonEmpty(
+                    jsonString(source, "homeworkName"),
+                    jsonString(source, "title"));
+            if (!homeworkName.isEmpty()) break;
+        }
+        if (homeworkName.isEmpty()) homeworkName = "作业 " + homeworkId;
+
+        JSONArray itemArray = new JSONArray();
+        for (JSONObject item : items.values()) itemArray.put(item);
+        return new JSONObject()
+                .put("homeworkName", homeworkName)
+                .put("items", itemArray);
+    }
+
+    private JSONObject replaceOssToolkitImage(JSONObject payload) throws Exception {
+        requireDebugMode();
+        String homeworkId = required(payload, "homeworkId").trim();
+        if (!homeworkId.matches("\\d+")) throw new IllegalArgumentException("作业 ID 必须是数字");
+        String objectKey = safeOssObjectKey(required(payload, "ossKey"));
+
+        JSONObject current = loadOssToolkitData(homeworkId, true);
+        JSONObject target = null;
+        JSONArray items = current.getJSONArray("items");
+        for (int index = 0; index < items.length(); index++) {
+            JSONObject candidate = items.getJSONObject(index);
+            if (objectKey.equals(candidate.optString("ossKey"))) {
+                target = candidate;
+                break;
+            }
+        }
+        if (target == null) throw new IllegalStateException("目标图片已不在当前作业中，请刷新后重试");
+
+        String encoded = required(payload, "base64");
+        int comma = encoded.indexOf(',');
+        if (encoded.startsWith("data:") && comma >= 0) encoded = encoded.substring(comma + 1);
+        byte[] content = Base64.decode(encoded, Base64.DEFAULT);
+        if (content.length == 0) throw new IllegalArgumentException("替换图片为空");
+        if (content.length > MAX_TOOLKIT_IMAGE_BYTES) throw new IllegalArgumentException("替换图片不能超过 25 MB");
+        String contentType = detectImageContentType(content);
+        String fileExtension = extensionOf(value(payload, "fileName", ""));
+        if (!fileExtension.isEmpty() && !isImageExtension(fileExtension)) {
+            throw new IllegalArgumentException("文件扩展名不是受支持的图片格式");
+        }
+
+        JSONObject credentials = fetchOssToolkitCredentials(
+                "学生答案".equals(target.optString("category")));
+        OssResponse deleted = signedOssRequest("DELETE", objectKey, "", credentials, null, "");
+        if (deleted.status != 200 && deleted.status != 204) {
+            throw new IllegalStateException("删除原图片失败 HTTP " + deleted.status);
+        }
+        OssResponse uploaded = signedOssRequest(
+                "PUT", objectKey, "", credentials, content, contentType);
+        if (uploaded.status != 200) {
+            throw new IllegalStateException(
+                    "原对象已删除，但上传失败 HTTP " + uploaded.status + ": "
+                            + new String(uploaded.body, StandardCharsets.UTF_8).replaceAll("\\s+", " "));
+        }
+        OssResponse verified = signedOssRequest("GET", objectKey, "", credentials, null, "");
+        if (verified.status != 200) {
+            throw new IllegalStateException("上传后源站读取失败 HTTP " + verified.status);
+        }
+        String expectedDigest = sha256Hex(content);
+        if (!expectedDigest.equals(sha256Hex(verified.body))) {
+            throw new IllegalStateException("上传后校验不一致，源站内容不是所选图片");
+        }
+
+        JSONObject publicStatus = null;
+        try {
+            publicStatus = checkOssToolkitData(objectKey, expectedDigest);
+        } catch (Exception ignored) {
+        }
+        JSONObject result = new JSONObject()
+                .put("item", target)
+                .put("size", verified.body.length)
+                .put("digest", expectedDigest);
+        if (publicStatus != null) result.put("publicStatus", publicStatus);
+        return ok(result);
+    }
+
+    private JSONObject checkOssToolkitImage(JSONObject payload) throws Exception {
+        requireDebugMode();
+        return ok(checkOssToolkitData(
+                safeOssObjectKey(required(payload, "ossKey")),
+                required(payload, "expectedDigest").toLowerCase(Locale.ROOT)));
+    }
+
+    private JSONObject downloadOssToolkitImage(JSONObject payload) throws Exception {
+        requireDebugMode();
+        String objectKey = safeOssObjectKey(required(payload, "ossKey"));
+        String fileName = objectKey.substring(objectKey.lastIndexOf('/') + 1);
+        DownloadManager manager = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
+        if (manager == null) throw new IllegalStateException("系统下载服务不可用");
+        DownloadManager.Request request = new DownloadManager.Request(
+                Uri.parse(OSS_PUBLIC_BASE + encodePath(objectKey) + "?oss_toolkit=" + System.currentTimeMillis()))
+                .setTitle(fileName.isEmpty() ? "OSS 图片" : fileName)
+                .setDescription("OSS_ToolKit 图片")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+        long downloadId = manager.enqueue(request);
+        return ok(new JSONObject().put("downloadId", downloadId));
+    }
+
+    private JSONObject checkOssToolkitData(String objectKey, String expectedDigest) throws Exception {
+        if (!expectedDigest.matches("[a-f0-9]{64}")) {
+            throw new IllegalArgumentException("缺少有效的 SHA256 校验值");
+        }
+        HttpURLConnection connection = (HttpURLConnection) new URL(
+                OSS_PUBLIC_BASE + encodePath(objectKey) + "?oss_toolkit=" + System.currentTimeMillis()).openConnection();
+        connection.setConnectTimeout(20000);
+        connection.setReadTimeout(60000);
+        connection.setRequestMethod("GET");
+        connection.setRequestProperty("Cache-Control", "no-cache");
+        int status = connection.getResponseCode();
+        byte[] body = readResponseBytes(connection, status);
+        String ageValue = connection.getHeaderField("Age");
+        String cacheTimeValue = connection.getHeaderField("X-Swift-CacheTime");
+        String cacheResult = firstNonEmpty(connection.getHeaderField("X-Cache"), "");
+        connection.disconnect();
+        if (status != 200) throw new IllegalStateException("公开图片读取失败 HTTP " + status);
+        Integer age = parseInteger(ageValue);
+        Integer cacheTime = parseInteger(cacheTimeValue);
+        JSONObject result = new JSONObject()
+                .put("matches", expectedDigest.equals(sha256Hex(body)))
+                .put("size", body.length)
+                .put("digest", sha256Hex(body))
+                .put("cacheResult", cacheResult);
+        if (age != null) result.put("age", age);
+        if (cacheTime != null) result.put("cacheTime", cacheTime);
+        if (age != null && cacheTime != null) {
+            result.put("remainingSeconds", Math.max(cacheTime - age, 0));
+        }
+        return result;
+    }
+
+    private JSONObject fetchOssToolkitCredentials(boolean studentMode) throws Exception {
+        Map<String, String> form;
+        if (studentMode) {
+            String salt = String.valueOf(System.currentTimeMillis());
+            form = params("salt", salt, "key", md5Hex(salt + SECRET_KEY));
+        } else {
+            form = params("retry", "0");
+        }
+        JSONObject credentials = requireBusiness(
+                request(BASE_URL + "/ws/common/uploadController/getParams", "POST", form, null),
+                "获取 OSS 凭证");
+        for (String field : new String[]{"AccessKeyId", "AccessKeySecret", "SecurityToken"}) {
+            if (credentials.optString(field).isEmpty()) {
+                throw new IllegalStateException("获取 OSS 凭证缺少 " + field);
+            }
+        }
+        return credentials;
+    }
+
+    private List<String> listOssDirectory(String prefix, JSONObject credentials) throws Exception {
+        OssResponse response = signedOssRequest(
+                "GET", "", "prefix=" + URLEncoder.encode(prefix, StandardCharsets.UTF_8.name())
+                        + "&max-keys=1000",
+                credentials, null, "");
+        List<String> result = new ArrayList<>();
+        if (response.status != 200) return result;
+
+        XmlPullParser parser = XmlPullParserFactory.newInstance().newPullParser();
+        parser.setInput(new StringReader(new String(response.body, StandardCharsets.UTF_8)));
+        boolean inContents = false;
+        int event = parser.getEventType();
+        while (event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.START_TAG) {
+                if ("Contents".equals(parser.getName())) {
+                    inContents = true;
+                } else if (inContents && "Key".equals(parser.getName())) {
+                    String key = parser.nextText();
+                    if (isImageExtension(extensionOf(key))) result.add(key);
+                }
+            } else if (event == XmlPullParser.END_TAG && "Contents".equals(parser.getName())) {
+                inContents = false;
+            }
+            event = parser.next();
+        }
+        return result;
+    }
+
+    private OssResponse signedOssRequest(
+            String method,
+            String objectKey,
+            String query,
+            JSONObject credentials,
+            byte[] content,
+            String contentType) throws Exception {
+        String key = objectKey == null ? "" : objectKey;
+        String date = httpDate();
+        String contentMd5 = content == null ? "" : Base64.encodeToString(
+                MessageDigest.getInstance("MD5").digest(content), Base64.NO_WRAP);
+        String resource = "/" + OSS_BUCKET + "/" + key;
+        String stringToSign = method + "\n" + contentMd5 + "\n" + contentType + "\n" + date
+                + "\nx-oss-security-token:" + credentials.getString("SecurityToken")
+                + "\n" + resource;
+        Mac hmac = Mac.getInstance("HmacSHA1");
+        hmac.init(new SecretKeySpec(
+                credentials.getString("AccessKeySecret").getBytes(StandardCharsets.UTF_8),
+                "HmacSHA1"));
+        String signature = Base64.encodeToString(
+                hmac.doFinal(stringToSign.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
+
+        String url = "https://" + OSS_BUCKET + "." + OSS_ENDPOINT + "/" + encodePath(key);
+        if (query != null && !query.isEmpty()) url += "?" + query;
+        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+        connection.setConnectTimeout(20000);
+        connection.setReadTimeout(60000);
+        connection.setRequestMethod(method);
+        connection.setRequestProperty("Date", date);
+        connection.setRequestProperty(
+                "Authorization", "OSS " + credentials.getString("AccessKeyId") + ":" + signature);
+        connection.setRequestProperty("x-oss-security-token", credentials.getString("SecurityToken"));
+        if (!contentMd5.isEmpty()) connection.setRequestProperty("Content-MD5", contentMd5);
+        if (!contentType.isEmpty()) connection.setRequestProperty("Content-Type", contentType);
+        if ("PUT".equals(method)) {
+            connection.setRequestProperty("Cache-Control", "no-cache, no-store, must-revalidate");
+            connection.setRequestProperty("Expires", "Thu, 01 Jan 1970 00:00:00 GMT");
+            connection.setDoOutput(true);
+            connection.setFixedLengthStreamingMode(content.length);
+            try (OutputStream output = connection.getOutputStream()) {
+                output.write(content);
+            }
+        }
+        int status = connection.getResponseCode();
+        byte[] body = readResponseBytes(connection, status);
+        connection.disconnect();
+        return new OssResponse(status, body);
+    }
+
+    private void requireDebugMode() {
+        if (!preferences.getBoolean("debugMode", false)) {
+            throw new IllegalStateException("仅调试模式可用");
+        }
+    }
+
+    private static List<JSONObject> objectSources(JSONObject value) {
+        List<JSONObject> result = new ArrayList<>();
+        List<JSONObject> queue = new ArrayList<>();
+        Set<JSONObject> seen = new HashSet<>();
+        queue.add(value);
+        for (int index = 0; index < queue.size(); index++) {
+            JSONObject current = queue.get(index);
+            if (current == null || seen.contains(current)) continue;
+            seen.add(current);
+            result.add(current);
+            for (String key : new String[]{"data", "result", "object", "InfoMap", "infoMap"}) {
+                JSONObject nested = current.optJSONObject(key);
+                if (nested != null) queue.add(nested);
+            }
+        }
+        return result;
+    }
+
+    private static List<JSONObject> collectArrays(List<JSONObject> sources, String... keys) {
+        List<JSONObject> result = new ArrayList<>();
+        for (JSONObject source : sources) {
+            for (String key : keys) {
+                JSONArray array = source.optJSONArray(key);
+                if (array == null) continue;
+                for (int index = 0; index < array.length(); index++) {
+                    JSONObject item = array.optJSONObject(index);
+                    if (item != null) result.add(item);
+                }
+            }
+        }
+        return result;
+    }
+
+    private static Map<String, QuestionMeta> questionMap(List<JSONObject> resources) {
+        Map<String, QuestionMeta> result = new LinkedHashMap<>();
+        for (JSONObject resource : resources) {
+            String id = firstNonEmpty(
+                    jsonString(resource, "resId"),
+                    jsonString(resource, "resourceId"));
+            if (!id.isEmpty()) {
+                result.put(id, new QuestionMeta(
+                        value(resource, "orderNum", "?"),
+                        resource.optInt("questionType", 0)));
+            }
+        }
+        return result;
+    }
+
+    private static String questionLabel(
+            String prefix, JSONObject item, Map<String, QuestionMeta> questionMap) {
+        String id = firstNonEmpty(
+                jsonString(item, "questionId"),
+                jsonString(item, "resId"),
+                jsonString(item, "resourceId"));
+        QuestionMeta meta = questionMap.get(id);
+        String order = meta == null ? value(item, "orderNum", "?") : meta.order;
+        int type = meta == null ? item.optInt("questionType", 0) : meta.type;
+        String typeName;
+        switch (type) {
+            case 1: typeName = "单选"; break;
+            case 2: typeName = "多选"; break;
+            case 3: typeName = "主观"; break;
+            case 4: typeName = "填空"; break;
+            case 5: typeName = "判断"; break;
+            case 6: typeName = "改错"; break;
+            default: typeName = "";
+        }
+        return prefix + " · 题" + order + (typeName.isEmpty() ? "" : " · " + typeName);
+    }
+
+    private static void addOssToolkitItem(
+            LinkedHashMap<String, JSONObject> target,
+            String category,
+            String label,
+            String rawUrl) throws Exception {
+        String url = normalizeOssUrl(rawUrl);
+        if (url.isEmpty() || !looksLikeImage(url)) return;
+        String key = objectKeyFromUrl(url);
+        if (key.isEmpty() || target.containsKey(key)) return;
+        target.put(key, new JSONObject()
+                .put("category", category)
+                .put("label", label)
+                .put("url", url)
+                .put("ossKey", key));
+    }
+
+    private static boolean containsCategory(
+            LinkedHashMap<String, JSONObject> items, String category) {
+        for (JSONObject item : items.values()) {
+            if (category.equals(item.optString("category"))) return true;
+        }
+        return false;
+    }
+
+    private static Set<String> materialDirectoryPrefixes(List<String> rawUrls) {
+        Set<String> result = new HashSet<>();
+        for (String raw : rawUrls) {
+            String key = objectKeyFromUrl(normalizeOssUrl(raw));
+            int slash = key.lastIndexOf('/');
+            if (slash < 0) continue;
+            String directory = key.substring(0, slash + 1);
+            result.add(directory);
+            int cut = directory.indexOf("/cut/");
+            if (cut >= 0) {
+                result.add(directory.substring(0, cut + 1));
+            } else if ("pdf".equals(extensionOf(key))) {
+                result.add(directory + "cut/");
+            }
+        }
+        return result;
+    }
+
+    private static String normalizeOssUrl(String rawValue) {
+        String raw = rawValue == null ? "" : rawValue.trim();
+        if (raw.isEmpty() || raw.matches("(?i)--|-|null|none|undefined|无")) return "";
+        if (raw.startsWith("https://")) return raw;
+        if (raw.startsWith("http://")) return "https://" + raw.substring(7);
+        if (raw.startsWith("//")) return "https:" + raw;
+        return OSS_PUBLIC_BASE + raw.replaceFirst("^/+", "");
+    }
+
+    private static String objectKeyFromUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isEmpty()) return "";
+        try {
+            Uri uri = Uri.parse(rawUrl);
+            String path = uri.getPath();
+            return path == null ? "" : path.replaceFirst("^/+", "");
+        } catch (Exception ignored) {
+            int query = rawUrl.indexOf('?');
+            return (query >= 0 ? rawUrl.substring(0, query) : rawUrl).replaceFirst("^/+", "");
+        }
+    }
+
+    private static String safeOssObjectKey(String raw) {
+        String key = raw == null ? "" : raw.replaceFirst("^/+", "");
+        if (key.isEmpty() || key.contains("..") || key.contains("\\") || key.startsWith(".")) {
+            throw new IllegalArgumentException("OSS 对象路径无效");
+        }
+        return key;
+    }
+
+    private static String firstJsonValue(JSONObject source, String... keys) {
+        for (String key : keys) {
+            String value = jsonString(source, key);
+            if (!value.trim().isEmpty()) return value;
+        }
+        return "";
+    }
+
+    private static String jsonString(JSONObject source, String key) {
+        if (source == null || !source.has(key) || source.isNull(key)) return "";
+        Object value = source.opt(key);
+        return value == null ? "" : String.valueOf(value);
+    }
+
+    private static String extensionOf(String value) {
+        String clean = value == null ? "" : value;
+        int query = clean.indexOf('?');
+        if (query >= 0) clean = clean.substring(0, query);
+        int dot = clean.lastIndexOf('.');
+        return dot < 0 ? "" : clean.substring(dot + 1).toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean looksLikeImage(String value) {
+        String extension = extensionOf(value);
+        return extension.isEmpty() || isImageExtension(extension);
+    }
+
+    private static boolean isImageExtension(String value) {
+        return value != null && value.matches("(?i)jpg|jpeg|png|gif|bmp|webp|tif|tiff");
+    }
+
+    private static String detectImageContentType(byte[] content) {
+        if (content.length >= 3
+                && (content[0] & 0xff) == 0xff
+                && (content[1] & 0xff) == 0xd8
+                && (content[2] & 0xff) == 0xff) return "image/jpeg";
+        if (content.length >= 8
+                && (content[0] & 0xff) == 137
+                && content[1] == 80 && content[2] == 78 && content[3] == 71
+                && content[4] == 13 && content[5] == 10 && content[6] == 26 && content[7] == 10) {
+            return "image/png";
+        }
+        if (content.length >= 6) {
+            String header = new String(content, 0, 6, StandardCharsets.US_ASCII);
+            if ("GIF87a".equals(header) || "GIF89a".equals(header)) return "image/gif";
+        }
+        if (content.length >= 2 && content[0] == 'B' && content[1] == 'M') return "image/bmp";
+        if (content.length >= 12
+                && "RIFF".equals(new String(content, 0, 4, StandardCharsets.US_ASCII))
+                && "WEBP".equals(new String(content, 8, 4, StandardCharsets.US_ASCII))) {
+            return "image/webp";
+        }
+        if (content.length >= 4
+                && (((content[0] == 'I' && content[1] == 'I') && content[2] == 42 && content[3] == 0)
+                || ((content[0] == 'M' && content[1] == 'M') && content[2] == 0 && content[3] == 42))) {
+            return "image/tiff";
+        }
+        throw new IllegalArgumentException("所选文件不是受支持的图片");
+    }
+
+    private static String sha256Hex(byte[] content) throws Exception {
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(content);
+        StringBuilder result = new StringBuilder(digest.length * 2);
+        for (byte value : digest) result.append(String.format(Locale.ROOT, "%02x", value & 0xff));
+        return result.toString();
+    }
+
+    private static String httpDate() {
+        SimpleDateFormat formatter = new SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US);
+        formatter.setTimeZone(TimeZone.getTimeZone("GMT"));
+        return formatter.format(new Date());
+    }
+
+    private static byte[] readResponseBytes(HttpURLConnection connection, int status) throws Exception {
+        InputStream source = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
+        if (source == null) return new byte[0];
+        if ("gzip".equalsIgnoreCase(connection.getContentEncoding())) source = new GZIPInputStream(source);
+        try (InputStream input = source; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = input.read(buffer)) >= 0) output.write(buffer, 0, read);
+            return output.toByteArray();
+        }
+    }
+
+    private static Integer parseInteger(String value) {
+        try {
+            return value == null ? null : Integer.valueOf(value);
+        } catch (NumberFormatException ignored) {
+            return null;
         }
     }
 
@@ -1354,6 +1999,26 @@ final class MsykApiClient {
             this.status = status;
             this.raw = raw;
             this.data = data;
+        }
+    }
+
+    private static final class OssResponse {
+        final int status;
+        final byte[] body;
+
+        OssResponse(int status, byte[] body) {
+            this.status = status;
+            this.body = body;
+        }
+    }
+
+    private static final class QuestionMeta {
+        final String order;
+        final int type;
+
+        QuestionMeta(String order, int type) {
+            this.order = order;
+            this.type = type;
         }
     }
 

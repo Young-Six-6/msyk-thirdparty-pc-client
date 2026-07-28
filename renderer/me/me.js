@@ -24,19 +24,18 @@ const $ = (s) => document.querySelector(s);
   const pre = $('#session');
   const debugPanel = document.querySelector('.debug');
 
-  const debugEnabled = (() => {
-    try {
-      if (window.MSYK_DEBUG?.get) return !!window.MSYK_DEBUG.get();
-      if (window.MSYK_DEBUG_ENABLED !== undefined) return !!window.MSYK_DEBUG_ENABLED;
-      return localStorage.getItem('msyk_debug_mode') === '1';
-    } catch {
-      return false;
-    }
-  })();
+  let debugEnabled = false;
+  try {
+    debugEnabled = typeof window.msykAPI?.debugGet === 'function'
+      ? !!(await window.msykAPI.debugGet())
+      : !!window.MSYK_DEBUG?.get?.();
+  } catch {}
 
   if (debugPanel) {
     debugPanel.classList.toggle('debug-hidden', !debugEnabled);
   }
+  const ossToolkitEntry = $('#ossToolkitEntry');
+  if (ossToolkitEntry) ossToolkitEntry.hidden = !debugEnabled;
 
   if (pre && debugEnabled) {
     pre.textContent = JSON.stringify(s, null, 2);
@@ -55,4 +54,7 @@ $('#settingEntry')?.addEventListener('click', () => {
 });
 $('#aboutEntry')?.addEventListener('click', () => {
   window.PrimaryPageTransition.open('../about/index.html?from=me');
+});
+$('#ossToolkitEntry')?.addEventListener('click', () => {
+  window.PrimaryPageTransition.open('../ossToolkit/index.html?from=me');
 });

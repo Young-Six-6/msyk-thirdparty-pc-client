@@ -2,6 +2,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const ossToolkit = require('./ossToolkit');
 
 const OSS_BUCKET = 'msyk';
 const OSS_ENDPOINT = 'oss-cn-shanghai.aliyuncs.com';
@@ -1348,6 +1349,22 @@ class ApiClient {
       if (!data[field]) throw new Error(`获取OSS凭证缺少 ${field}`);
     }
     return res;
+  }
+
+  async loadOssToolkit(payload = {}) {
+    return await ossToolkit.load(this, payload);
+  }
+
+  async replaceOssToolkitImage(payload = {}) {
+    return await ossToolkit.replace(this, payload);
+  }
+
+  async checkOssToolkitImage(payload = {}) {
+    return await ossToolkit.check(this, payload);
+  }
+
+  getOssToolkitDownloadUrl(payload = {}) {
+    return ossToolkit.downloadUrl(payload);
   }
 
   // OSS 直传（HMAC-SHA1签名）
