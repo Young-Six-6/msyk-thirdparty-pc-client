@@ -6,7 +6,39 @@ const OSS_BUCKET = 'msyk';
 const OSS_ENDPOINT = 'oss-cn-shanghai.aliyuncs.com';
 const OSS_PUBLIC_BASE = 'https://msyk.wpstatic.cn/';
 const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'tif', 'tiff']);
-const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+const FILE_FAMILIES = {
+  image: IMAGE_EXTENSIONS,
+  pdf: new Set(['pdf']),
+  document: new Set(['doc', 'docx', 'rtf']),
+  spreadsheet: new Set(['xls', 'xlsx', 'csv']),
+  presentation: new Set(['ppt', 'pptx']),
+  audio: new Set(['mp3', 'm4a', 'aac', 'wav', 'ogg', 'flac']),
+  video: new Set(['mp4', 'm4v', 'mov', 'webm', 'mkv']),
+  text: new Set(['txt', 'md', 'json', 'xml', 'html', 'htm']),
+  archive: new Set(['zip', 'rar', '7z']),
+};
+const SUPPORTED_EXTENSIONS = new Set(Object.values(FILE_FAMILIES).flatMap((values) => [...values]));
+const CONTENT_TYPES = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif',
+  bmp: 'image/bmp', webp: 'image/webp', tif: 'image/tiff', tiff: 'image/tiff',
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  rtf: 'application/rtf',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  csv: 'text/csv',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav',
+  ogg: 'audio/ogg', flac: 'audio/flac',
+  mp4: 'video/mp4', m4v: 'video/x-m4v', mov: 'video/quicktime',
+  webm: 'video/webm', mkv: 'video/x-matroska',
+  txt: 'text/plain', md: 'text/markdown', json: 'application/json',
+  xml: 'application/xml', html: 'text/html', htm: 'text/html',
+  zip: 'application/zip', rar: 'application/vnd.rar', '7z': 'application/x-7z-compressed',
+};
+const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
 function md5Hex(value) {
   return crypto.createHash('md5').update(String(value), 'utf8').digest('hex');
@@ -82,9 +114,39 @@ function extensionFromPath(value) {
   return dot < 0 ? '' : clean.slice(dot + 1).toLowerCase();
 }
 
-function looksLikeImage(value) {
+function fileFamily(extension) {
+  for (const [family, extensions] of Object.entries(FILE_FAMILIES)) {
+    if (extensions.has(extension)) return family;
+  }
+  return 'file';
+}
+
+function isSupportedFile(value) {
   const extension = extensionFromPath(value);
-  return !extension || IMAGE_EXTENSIONS.has(extension);
+  return !extension || SUPPORTED_EXTENSIONS.has(extension);
+}
+
+function looksLikeFileReference(value) {
+  const raw = String(value || '').trim();
+  return /^https?:\/\//i.test(raw)
+    || raw.startsWith('//')
+    || raw.startsWith('/')
+    || raw.includes('/')
+    || SUPPORTED_EXTENSIONS.has(extensionFromPath(raw));
+}
+
+function itemMetadata(ossKey) {
+  const extension = extensionFromPath(ossKey);
+  const family = fileFamily(extension);
+  return {
+    extension,
+    family,
+    previewType: extension === 'csv'
+      ? 'text'
+      : (['image', 'pdf', 'audio', 'video', 'text'].includes(family) ? family : 'file'),
+    fileName: ossKey.slice(ossKey.lastIndexOf('/') + 1) || '未命名文件',
+    contentType: CONTENT_TYPES[extension] || 'application/octet-stream',
+  };
 }
 
 function safeObjectKey(value) {
@@ -97,10 +159,10 @@ function safeObjectKey(value) {
 
 function addItem(target, category, label, rawUrl) {
   const url = normalizeUrl(rawUrl);
-  if (!url || !looksLikeImage(url)) return;
+  if (!url || !isSupportedFile(url)) return;
   const ossKey = objectKeyFromUrl(url);
   if (!ossKey) return;
-  target.push({ category, label, url, ossKey });
+  target.push({ category, label, url, ossKey, ...itemMetadata(ossKey) });
 }
 
 function questionMap(resources) {
@@ -259,7 +321,7 @@ async function listDirectory(prefix, credentials) {
   const xml = response.body.toString('utf8');
   return [...xml.matchAll(/<Contents>[\s\S]*?<Key>([\s\S]*?)<\/Key>[\s\S]*?<\/Contents>/g)]
     .map((match) => xmlDecode(match[1]).trim())
-    .filter((key) => IMAGE_EXTENSIONS.has(extensionFromPath(key)));
+    .filter((key) => key && !key.endsWith('/') && isSupportedFile(key));
 }
 
 function detectImage(buffer) {
@@ -287,6 +349,35 @@ function detectImage(buffer) {
   throw new Error('所选文件不是受支持的图片');
 }
 
+function compatibleFileTypes(targetExtension, uploadExtension) {
+  if (!targetExtension) return true;
+  if (targetExtension === uploadExtension) return true;
+  const targetFamily = fileFamily(targetExtension);
+  const uploadFamily = fileFamily(uploadExtension);
+  return targetFamily === uploadFamily && ['image', 'audio', 'video'].includes(targetFamily);
+}
+
+function validateUpload(buffer, fileName, targetKey, declaredContentType) {
+  const extension = extensionFromPath(fileName);
+  if (!extension || !SUPPORTED_EXTENSIONS.has(extension)) {
+    throw new Error('不支持该文件格式');
+  }
+  const targetExtension = extensionFromPath(targetKey);
+  if (!compatibleFileTypes(targetExtension, extension)) {
+    throw new Error(`替换文件格式不匹配：目标为 .${targetExtension}，所选文件为 .${extension}`);
+  }
+  if (IMAGE_EXTENSIONS.has(extension)) return detectImage(buffer);
+  if (extension === 'pdf' && buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+    throw new Error('所选文件不是有效的 PDF');
+  }
+  const mappedContentType = CONTENT_TYPES[extension] || 'application/octet-stream';
+  const supplied = String(declaredContentType || '').trim().toLowerCase();
+  return {
+    extension,
+    contentType: supplied && supplied !== 'application/octet-stream' ? supplied : mappedContentType,
+  };
+}
+
 async function fetchHomework(client, homeworkId) {
   const homeworkResponse = await client.homeworkStatus({ homeworkId, modifyNum: 0 });
   const homework = businessData(homeworkResponse, '获取作业');
@@ -310,19 +401,24 @@ async function collectItems(client, homeworkId, includeDirectories = true) {
   const materialUrls = [];
 
   for (const entry of collectArrays(homeworkSources, ['studentHomeworkAnswers'])) {
-    addItem(items, '学生答案', questionLabel('学生答案', entry, qMap), firstValue(entry, ['pictureUrl', 'url', 'resourceUrl', 'picUrl']));
+    addItem(items, '学生答案', questionLabel('学生答案', entry, qMap), firstValue(entry, ['pictureUrl', 'url', 'resourceUrl', 'picUrl', 'audioUrl', 'voiceUrl', 'videoUrl', 'fileUrl']));
   }
   for (const entry of collectArrays(homeworkSources, ['studentAnswerList'])) {
     const bitId = entry.bitmapId ?? entry.bitId ?? '-1';
-    addItem(items, '学生答案', `${questionLabel('学生图片', entry, qMap)} · bit=${bitId}`, firstValue(entry, ['pictureUrl', 'url', 'resourceUrl', 'picUrl']));
+    addItem(items, '学生答案', `${questionLabel('学生文件', entry, qMap)} · bit=${bitId}`, firstValue(entry, ['pictureUrl', 'url', 'resourceUrl', 'picUrl', 'audioUrl', 'voiceUrl', 'videoUrl', 'fileUrl']));
+  }
+  for (const entry of collectArrays(homeworkSources, ['studentAudioList', 'studentVoiceList', 'studentVideoList', 'studentFileList'])) {
+    addItem(items, '学生答案', questionLabel('学生文件', entry, qMap), firstValue(entry, ['url', 'resourceUrl', 'audioUrl', 'voiceUrl', 'videoUrl', 'fileUrl']));
   }
   for (const resource of resources) {
-    for (const entry of Array.isArray(resource.upLoadPicList) ? resource.upLoadPicList : []) {
-      addItem(items, '学生答案', `学生上传 · 题${resource.orderNum ?? '?'}`, firstValue(entry, ['url', 'pictureUrl', 'resourceUrl', 'picUrl']));
+    const uploads = ['upLoadPicList', 'upLoadAudioList', 'upLoadVoiceList', 'upLoadVideoList', 'upLoadFileList']
+      .flatMap((key) => Array.isArray(resource[key]) ? resource[key] : []);
+    for (const entry of uploads) {
+      addItem(items, '学生答案', `学生上传 · 题${resource.orderNum ?? '?'}`, firstValue(entry, ['url', 'pictureUrl', 'resourceUrl', 'picUrl', 'audioUrl', 'voiceUrl', 'videoUrl', 'fileUrl']));
     }
   }
   for (const entry of collectArrays(cardSources, ['homeworkCardList'])) {
-    addItem(items, '学生答案', `答题卡图片 · 题${entry.orderNum ?? entry.serialNumber ?? '?'}`, firstValue(entry, ['pictureUrl', 'url']));
+    addItem(items, '学生答案', `答题卡文件 · 题${entry.orderNum ?? entry.serialNumber ?? '?'}`, firstValue(entry, ['pictureUrl', 'url', 'audioUrl', 'voiceUrl', 'videoUrl', 'fileUrl']));
   }
 
   if (!items.some((item) => item.category === '学生答案')) {
@@ -342,7 +438,11 @@ async function collectItems(client, homeworkId, includeDirectories = true) {
         let candidates = collectArrays(answerSources, ['studentHomeworkAnswers', 'studentAnswerList', 'answerList']);
         if (!candidates.length) candidates = answerSources;
         for (const entry of candidates) {
-          const raw = firstValue(entry, ['pictureUrl', 'url', 'resourceUrl', 'picUrl', 'answer']);
+          let raw = firstValue(entry, ['pictureUrl', 'url', 'resourceUrl', 'picUrl', 'audioUrl', 'voiceUrl', 'videoUrl', 'fileUrl']);
+          if (!raw) {
+            const answerReference = firstValue(entry, ['answer']);
+            if (looksLikeFileReference(answerReference)) raw = answerReference;
+          }
           if (typeof raw !== 'string') continue;
           for (const value of raw.split(',')) {
             addItem(items, '学生答案', `逐题答案 · 题${resource.orderNum ?? '?'}`, value);
@@ -353,17 +453,17 @@ async function collectItems(client, homeworkId, includeDirectories = true) {
   }
 
   for (const entry of collectArrays(cardSources, ['materialRelas'])) {
-    const raw = entry.resourceUrl;
+    const raw = firstValue(entry, ['resourceUrl', 'sourceFileUrl', 'fileUrl', 'url']);
     materialUrls.push(raw);
     addItem(items, '作业材料', `材料 · ${entry.title || '未命名'}`, raw);
   }
   for (const entry of collectArrays(cardSources, ['analysistList'])) {
-    const raw = entry.resourceUrl;
+    const raw = firstValue(entry, ['resourceUrl', 'sourceFileUrl', 'fileUrl', 'url']);
     materialUrls.push(raw);
     addItem(items, '作业答案', `答案/解析 · ${entry.title || '未命名'}`, raw);
   }
   for (const resource of resources) {
-    const raw = firstValue(resource, ['resourceUrl', 'url', 'pictureUrl']);
+    const raw = firstValue(resource, ['resourceUrl', 'url', 'pictureUrl', 'sourceFileUrl', 'fileUrl', 'audioUrl', 'videoUrl']);
     materialUrls.push(raw);
     addItem(items, '作业材料', `题目资源 · 题${resource.orderNum ?? '?'} · ${resource.resTitle || resource.title || '未命名'}`, raw);
   }
@@ -375,7 +475,7 @@ async function collectItems(client, homeworkId, includeDirectories = true) {
         const credentials = await fetchCredentials(client, false);
         for (const prefix of prefixes) {
           for (const key of await listDirectory(prefix, credentials)) {
-            addItem(items, '目录图片', `目录文件 · ${key.slice(key.lastIndexOf('/') + 1)}`, `${OSS_PUBLIC_BASE}${key}`);
+            addItem(items, '目录文件', `目录文件 · ${key.slice(key.lastIndexOf('/') + 1)}`, `${OSS_PUBLIC_BASE}${key}`);
           }
         }
       } catch {}
@@ -401,27 +501,25 @@ async function replace(client, payload = {}) {
 
   const current = await collectItems(client, homeworkId, true);
   const item = current.items.find((candidate) => candidate.ossKey === requestedKey);
-  if (!item) throw new Error('目标图片已不在当前作业中，请刷新后重试');
+  if (!item) throw new Error('目标文件已不在当前作业中，请刷新后重试');
 
   const encoded = String(payload.base64 || '').replace(/^data:[^;]+;base64,/, '');
   const content = Buffer.from(encoded, 'base64');
-  if (!content.length) throw new Error('替换图片为空');
-  if (content.length > MAX_IMAGE_BYTES) throw new Error('替换图片不能超过 25 MB');
-  const image = detectImage(content);
-  const fileExtension = extensionFromPath(payload.fileName);
-  if (fileExtension && !IMAGE_EXTENSIONS.has(fileExtension)) throw new Error('文件扩展名不是受支持的图片格式');
+  if (!content.length) throw new Error('替换文件为空');
+  if (content.length > MAX_FILE_BYTES) throw new Error('替换文件不能超过 50 MB');
+  const upload = validateUpload(content, payload.fileName, requestedKey, payload.contentType);
 
   const credentials = await fetchCredentials(client, item.category === '学生答案');
   const deleted = await ossRequest({ method: 'DELETE', key: requestedKey, credentials });
   if (![200, 204].includes(deleted.status)) {
-    throw new Error(`删除原图片失败 HTTP ${deleted.status}`);
+    throw new Error(`删除原文件失败 HTTP ${deleted.status}`);
   }
   const uploaded = await ossRequest({
     method: 'PUT',
     key: requestedKey,
     credentials,
     body: content,
-    contentType: image.contentType,
+    contentType: upload.contentType,
   });
   if (uploaded.status !== 200) {
     const detail = uploaded.body.toString('utf8').replace(/\s+/g, ' ').slice(0, 200);
@@ -432,7 +530,7 @@ async function replace(client, payload = {}) {
 
   const expectedDigest = crypto.createHash('sha256').update(content).digest('hex');
   const remoteDigest = crypto.createHash('sha256').update(verified.body).digest('hex');
-  if (expectedDigest !== remoteDigest) throw new Error('上传后校验不一致，源站内容不是所选图片');
+  if (expectedDigest !== remoteDigest) throw new Error('上传后校验不一致，源站内容不是所选文件');
 
   let publicStatus = null;
   try {
@@ -464,7 +562,7 @@ async function check(client, payload = {}) {
     url: `${OSS_PUBLIC_BASE}${ossKey}${separator}oss_toolkit=${Date.now()}`,
     headers: { 'cache-control': 'no-cache' },
   });
-  if (response.status !== 200) throw new Error(`公开图片读取失败 HTTP ${response.status}`);
+  if (response.status !== 200) throw new Error(`公开文件读取失败 HTTP ${response.status}`);
   const digest = crypto.createHash('sha256').update(response.body).digest('hex');
   const intHeader = (name) => {
     const parsed = Number.parseInt(headerValue(response.headers, name), 10);

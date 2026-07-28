@@ -54,7 +54,7 @@ final class MsykApiClient {
     private static final String OSS_ENDPOINT = "oss-cn-shanghai.aliyuncs.com";
     private static final String OSS_PUBLIC_BASE = "https://msyk.wpstatic.cn/";
     private static final int MAX_UPLOAD_BASE64_LENGTH = 80 * 1024 * 1024;
-    private static final int MAX_TOOLKIT_IMAGE_BYTES = 25 * 1024 * 1024;
+    private static final int MAX_TOOLKIT_FILE_BYTES = 50 * 1024 * 1024;
     private static final long PENDING_UPLOAD_TTL_MS = 5 * 60 * 1000L;
 
     private final SharedPreferences preferences;
@@ -1187,7 +1187,8 @@ final class MsykApiClient {
 
         for (JSONObject entry : collectArrays(homeworkSources, "studentHomeworkAnswers")) {
             addOssToolkitItem(items, "学生答案", questionLabel("学生答案", entry, questionMap),
-                    firstJsonValue(entry, "pictureUrl", "url", "resourceUrl", "picUrl"));
+                    firstJsonValue(entry, "pictureUrl", "url", "resourceUrl", "picUrl",
+                            "audioUrl", "voiceUrl", "videoUrl", "fileUrl"));
         }
         for (JSONObject entry : collectArrays(homeworkSources, "studentAnswerList")) {
             String bitId = firstNonEmpty(
@@ -1195,27 +1196,42 @@ final class MsykApiClient {
                     jsonString(entry, "bitId"),
                     "-1");
             addOssToolkitItem(items, "学生答案",
-                    questionLabel("学生图片", entry, questionMap) + " · bit=" + bitId,
-                    firstJsonValue(entry, "pictureUrl", "url", "resourceUrl", "picUrl"));
+                    questionLabel("学生文件", entry, questionMap) + " · bit=" + bitId,
+                    firstJsonValue(entry, "pictureUrl", "url", "resourceUrl", "picUrl",
+                            "audioUrl", "voiceUrl", "videoUrl", "fileUrl"));
+        }
+        for (JSONObject entry : collectArrays(
+                homeworkSources, "studentAudioList", "studentVoiceList",
+                "studentVideoList", "studentFileList")) {
+            addOssToolkitItem(items, "学生答案",
+                    questionLabel("学生文件", entry, questionMap),
+                    firstJsonValue(entry, "url", "resourceUrl", "audioUrl",
+                            "voiceUrl", "videoUrl", "fileUrl"));
         }
         for (JSONObject resource : resources) {
-            JSONArray uploaded = resource.optJSONArray("upLoadPicList");
-            if (uploaded == null) continue;
-            for (int index = 0; index < uploaded.length(); index++) {
-                JSONObject entry = uploaded.optJSONObject(index);
-                if (entry == null) continue;
-                addOssToolkitItem(items, "学生答案",
-                        "学生上传 · 题" + value(resource, "orderNum", "?"),
-                        firstJsonValue(entry, "url", "pictureUrl", "resourceUrl", "picUrl"));
+            for (String uploadKey : new String[]{
+                    "upLoadPicList", "upLoadAudioList", "upLoadVoiceList",
+                    "upLoadVideoList", "upLoadFileList"}) {
+                JSONArray uploaded = resource.optJSONArray(uploadKey);
+                if (uploaded == null) continue;
+                for (int index = 0; index < uploaded.length(); index++) {
+                    JSONObject entry = uploaded.optJSONObject(index);
+                    if (entry == null) continue;
+                    addOssToolkitItem(items, "学生答案",
+                            "学生上传 · 题" + value(resource, "orderNum", "?"),
+                            firstJsonValue(entry, "url", "pictureUrl", "resourceUrl", "picUrl",
+                                    "audioUrl", "voiceUrl", "videoUrl", "fileUrl"));
+                }
             }
         }
         for (JSONObject entry : collectArrays(cardSources, "homeworkCardList")) {
             addOssToolkitItem(items, "学生答案",
-                    "答题卡图片 · 题" + firstNonEmpty(
+                    "答题卡文件 · 题" + firstNonEmpty(
                             jsonString(entry, "orderNum"),
                             jsonString(entry, "serialNumber"),
                             "?"),
-                    firstJsonValue(entry, "pictureUrl", "url"));
+                    firstJsonValue(entry, "pictureUrl", "url", "audioUrl",
+                            "voiceUrl", "videoUrl", "fileUrl"));
         }
 
         if (!containsCategory(items, "学生答案")) {
@@ -1240,7 +1256,12 @@ final class MsykApiClient {
                     if (candidates.isEmpty()) candidates = answerSources;
                     for (JSONObject entry : candidates) {
                         String raw = firstJsonValue(
-                                entry, "pictureUrl", "url", "resourceUrl", "picUrl", "answer");
+                                entry, "pictureUrl", "url", "resourceUrl", "picUrl",
+                                "audioUrl", "voiceUrl", "videoUrl", "fileUrl");
+                        if (raw.isEmpty()) {
+                            String answerReference = jsonString(entry, "answer");
+                            if (looksLikeOssFileReference(answerReference)) raw = answerReference;
+                        }
                         for (String part : raw.split(",")) {
                             addOssToolkitItem(items, "学生答案",
                                     "逐题答案 · 题" + value(resource, "orderNum", "?"), part);
@@ -1252,19 +1273,20 @@ final class MsykApiClient {
         }
 
         for (JSONObject entry : collectArrays(cardSources, "materialRelas")) {
-            String raw = jsonString(entry, "resourceUrl");
+            String raw = firstJsonValue(entry, "resourceUrl", "sourceFileUrl", "fileUrl", "url");
             materialUrls.add(raw);
             addOssToolkitItem(items, "作业材料",
                     "材料 · " + value(entry, "title", "未命名"), raw);
         }
         for (JSONObject entry : collectArrays(cardSources, "analysistList")) {
-            String raw = jsonString(entry, "resourceUrl");
+            String raw = firstJsonValue(entry, "resourceUrl", "sourceFileUrl", "fileUrl", "url");
             materialUrls.add(raw);
             addOssToolkitItem(items, "作业答案",
                     "答案/解析 · " + value(entry, "title", "未命名"), raw);
         }
         for (JSONObject resource : resources) {
-            String raw = firstJsonValue(resource, "resourceUrl", "url", "pictureUrl");
+            String raw = firstJsonValue(resource, "resourceUrl", "url", "pictureUrl",
+                    "sourceFileUrl", "fileUrl", "audioUrl", "videoUrl");
             materialUrls.add(raw);
             addOssToolkitItem(items, "作业材料",
                     "题目资源 · 题" + value(resource, "orderNum", "?") + " · "
@@ -1282,7 +1304,7 @@ final class MsykApiClient {
                     JSONObject credentials = fetchOssToolkitCredentials(false);
                     for (String prefix : prefixes) {
                         for (String key : listOssDirectory(prefix, credentials)) {
-                            addOssToolkitItem(items, "目录图片",
+                            addOssToolkitItem(items, "目录文件",
                                     "目录文件 · " + key.substring(key.lastIndexOf('/') + 1),
                                     OSS_PUBLIC_BASE + key);
                         }
@@ -1326,25 +1348,31 @@ final class MsykApiClient {
                 break;
             }
         }
-        if (target == null) throw new IllegalStateException("目标图片已不在当前作业中，请刷新后重试");
+        if (target == null) throw new IllegalStateException("目标文件已不在当前作业中，请刷新后重试");
 
         String encoded = required(payload, "base64");
         int comma = encoded.indexOf(',');
         if (encoded.startsWith("data:") && comma >= 0) encoded = encoded.substring(comma + 1);
         byte[] content = Base64.decode(encoded, Base64.DEFAULT);
-        if (content.length == 0) throw new IllegalArgumentException("替换图片为空");
-        if (content.length > MAX_TOOLKIT_IMAGE_BYTES) throw new IllegalArgumentException("替换图片不能超过 25 MB");
-        String contentType = detectImageContentType(content);
+        if (content.length == 0) throw new IllegalArgumentException("替换文件为空");
+        if (content.length > MAX_TOOLKIT_FILE_BYTES) throw new IllegalArgumentException("替换文件不能超过 50 MB");
         String fileExtension = extensionOf(value(payload, "fileName", ""));
-        if (!fileExtension.isEmpty() && !isImageExtension(fileExtension)) {
-            throw new IllegalArgumentException("文件扩展名不是受支持的图片格式");
+        if (!isSupportedFileExtension(fileExtension)) {
+            throw new IllegalArgumentException("不支持该文件格式");
         }
+        String targetExtension = extensionOf(objectKey);
+        if (!compatibleToolkitFileTypes(targetExtension, fileExtension)) {
+            throw new IllegalArgumentException(
+                    "替换文件格式不匹配：目标为 ." + targetExtension + "，所选文件为 ." + fileExtension);
+        }
+        String contentType = detectToolkitContentType(
+                content, fileExtension, value(payload, "contentType", ""));
 
         JSONObject credentials = fetchOssToolkitCredentials(
                 "学生答案".equals(target.optString("category")));
         OssResponse deleted = signedOssRequest("DELETE", objectKey, "", credentials, null, "");
         if (deleted.status != 200 && deleted.status != 204) {
-            throw new IllegalStateException("删除原图片失败 HTTP " + deleted.status);
+            throw new IllegalStateException("删除原文件失败 HTTP " + deleted.status);
         }
         OssResponse uploaded = signedOssRequest(
                 "PUT", objectKey, "", credentials, content, contentType);
@@ -1359,7 +1387,7 @@ final class MsykApiClient {
         }
         String expectedDigest = sha256Hex(content);
         if (!expectedDigest.equals(sha256Hex(verified.body))) {
-            throw new IllegalStateException("上传后校验不一致，源站内容不是所选图片");
+            throw new IllegalStateException("上传后校验不一致，源站内容不是所选文件");
         }
 
         JSONObject publicStatus = null;
@@ -1390,8 +1418,8 @@ final class MsykApiClient {
         if (manager == null) throw new IllegalStateException("系统下载服务不可用");
         DownloadManager.Request request = new DownloadManager.Request(
                 Uri.parse(OSS_PUBLIC_BASE + encodePath(objectKey) + "?oss_toolkit=" + System.currentTimeMillis()))
-                .setTitle(fileName.isEmpty() ? "OSS 图片" : fileName)
-                .setDescription("OSS_ToolKit 图片")
+                .setTitle(fileName.isEmpty() ? "OSS 文件" : fileName)
+                .setDescription("OSS_ToolKit 文件")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
         long downloadId = manager.enqueue(request);
         return ok(new JSONObject().put("downloadId", downloadId));
@@ -1413,7 +1441,7 @@ final class MsykApiClient {
         String cacheTimeValue = connection.getHeaderField("X-Swift-CacheTime");
         String cacheResult = firstNonEmpty(connection.getHeaderField("X-Cache"), "");
         connection.disconnect();
-        if (status != 200) throw new IllegalStateException("公开图片读取失败 HTTP " + status);
+        if (status != 200) throw new IllegalStateException("公开文件读取失败 HTTP " + status);
         Integer age = parseInteger(ageValue);
         Integer cacheTime = parseInteger(cacheTimeValue);
         JSONObject result = new JSONObject()
@@ -1466,7 +1494,7 @@ final class MsykApiClient {
                     inContents = true;
                 } else if (inContents && "Key".equals(parser.getName())) {
                     String key = parser.nextText();
-                    if (isImageExtension(extensionOf(key))) result.add(key);
+                    if (!key.endsWith("/") && isSupportedOssFile(key)) result.add(key);
                 }
             } else if (event == XmlPullParser.END_TAG && "Contents".equals(parser.getName())) {
                 inContents = false;
@@ -1607,14 +1635,25 @@ final class MsykApiClient {
             String label,
             String rawUrl) throws Exception {
         String url = normalizeOssUrl(rawUrl);
-        if (url.isEmpty() || !looksLikeImage(url)) return;
+        if (url.isEmpty() || !isSupportedOssFile(url)) return;
         String key = objectKeyFromUrl(url);
         if (key.isEmpty() || target.containsKey(key)) return;
+        String extension = extensionOf(key);
+        String family = toolkitFileFamily(extension);
+        String previewType = "csv".equals(extension)
+                ? "text"
+                : (family.matches("image|pdf|audio|video|text") ? family : "file");
+        String fileName = key.substring(key.lastIndexOf('/') + 1);
         target.put(key, new JSONObject()
                 .put("category", category)
                 .put("label", label)
                 .put("url", url)
-                .put("ossKey", key));
+                .put("ossKey", key)
+                .put("extension", extension)
+                .put("family", family)
+                .put("previewType", previewType)
+                .put("fileName", fileName.isEmpty() ? "未命名文件" : fileName)
+                .put("contentType", toolkitContentType(extension)));
     }
 
     private static boolean containsCategory(
@@ -1694,13 +1733,106 @@ final class MsykApiClient {
         return dot < 0 ? "" : clean.substring(dot + 1).toLowerCase(Locale.ROOT);
     }
 
-    private static boolean looksLikeImage(String value) {
+    private static boolean isSupportedOssFile(String value) {
         String extension = extensionOf(value);
-        return extension.isEmpty() || isImageExtension(extension);
+        return extension.isEmpty() || isSupportedFileExtension(extension);
+    }
+
+    private static boolean looksLikeOssFileReference(String value) {
+        String raw = value == null ? "" : value.trim();
+        return raw.matches("(?i)^https?://.*")
+                || raw.startsWith("//")
+                || raw.startsWith("/")
+                || raw.contains("/")
+                || isSupportedFileExtension(extensionOf(raw));
     }
 
     private static boolean isImageExtension(String value) {
         return value != null && value.matches("(?i)jpg|jpeg|png|gif|bmp|webp|tif|tiff");
+    }
+
+    private static boolean isSupportedFileExtension(String value) {
+        return value != null && value.matches(
+                "(?i)jpg|jpeg|png|gif|bmp|webp|tif|tiff|pdf|doc|docx|rtf|xls|xlsx|csv|"
+                        + "ppt|pptx|mp3|m4a|aac|wav|ogg|flac|mp4|m4v|mov|webm|mkv|"
+                        + "txt|md|json|xml|html|htm|zip|rar|7z");
+    }
+
+    private static String toolkitFileFamily(String extension) {
+        if (isImageExtension(extension)) return "image";
+        if ("pdf".equals(extension)) return "pdf";
+        if (extension.matches("doc|docx|rtf")) return "document";
+        if (extension.matches("xls|xlsx|csv")) return "spreadsheet";
+        if (extension.matches("ppt|pptx")) return "presentation";
+        if (extension.matches("mp3|m4a|aac|wav|ogg|flac")) return "audio";
+        if (extension.matches("mp4|m4v|mov|webm|mkv")) return "video";
+        if (extension.matches("txt|md|json|xml|html|htm")) return "text";
+        if (extension.matches("zip|rar|7z")) return "archive";
+        return "file";
+    }
+
+    private static boolean compatibleToolkitFileTypes(String targetExtension, String uploadExtension) {
+        if (targetExtension == null || targetExtension.isEmpty()) return true;
+        if (targetExtension.equals(uploadExtension)) return true;
+        String targetFamily = toolkitFileFamily(targetExtension);
+        return targetFamily.equals(toolkitFileFamily(uploadExtension))
+                && targetFamily.matches("image|audio|video");
+    }
+
+    private static String toolkitContentType(String extension) {
+        switch (extension) {
+            case "jpg":
+            case "jpeg": return "image/jpeg";
+            case "png": return "image/png";
+            case "gif": return "image/gif";
+            case "bmp": return "image/bmp";
+            case "webp": return "image/webp";
+            case "tif":
+            case "tiff": return "image/tiff";
+            case "pdf": return "application/pdf";
+            case "doc": return "application/msword";
+            case "docx": return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+            case "rtf": return "application/rtf";
+            case "xls": return "application/vnd.ms-excel";
+            case "xlsx": return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            case "csv": return "text/csv";
+            case "ppt": return "application/vnd.ms-powerpoint";
+            case "pptx": return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+            case "mp3": return "audio/mpeg";
+            case "m4a": return "audio/mp4";
+            case "aac": return "audio/aac";
+            case "wav": return "audio/wav";
+            case "ogg": return "audio/ogg";
+            case "flac": return "audio/flac";
+            case "mp4": return "video/mp4";
+            case "m4v": return "video/x-m4v";
+            case "mov": return "video/quicktime";
+            case "webm": return "video/webm";
+            case "mkv": return "video/x-matroska";
+            case "txt": return "text/plain";
+            case "md": return "text/markdown";
+            case "json": return "application/json";
+            case "xml": return "application/xml";
+            case "html":
+            case "htm": return "text/html";
+            case "zip": return "application/zip";
+            case "rar": return "application/vnd.rar";
+            case "7z": return "application/x-7z-compressed";
+            default: return "application/octet-stream";
+        }
+    }
+
+    private static String detectToolkitContentType(
+            byte[] content, String extension, String declaredContentType) {
+        if (isImageExtension(extension)) return detectImageContentType(content);
+        if ("pdf".equals(extension)) {
+            String header = content.length >= 5
+                    ? new String(content, 0, 5, StandardCharsets.US_ASCII) : "";
+            if (!"%PDF-".equals(header)) throw new IllegalArgumentException("所选文件不是有效的 PDF");
+        }
+        String declared = declaredContentType == null ? "" : declaredContentType.trim();
+        return declared.isEmpty() || "application/octet-stream".equals(declared)
+                ? toolkitContentType(extension) : declared;
     }
 
     private static String detectImageContentType(byte[] content) {

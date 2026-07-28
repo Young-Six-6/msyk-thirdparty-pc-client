@@ -26,8 +26,8 @@
     <section class="query-section" aria-labelledby="queryTitle">
       <div class="section-heading">
         <div>
-          <h1 id="queryTitle">作业图片</h1>
-          <p>输入作业 ID，读取学生答案、作业材料和答案图片。</p>
+          <h1 id="queryTitle">作业文件</h1>
+          <p>读取学生答案、作业材料、答案文件及相关 OSS 目录。</p>
         </div>
       </div>
       <form class="query-form" id="queryForm">
@@ -45,10 +45,16 @@
           <h2 id="homeworkName">尚未读取作业</h2>
           <p id="resultSummary">输入作业 ID 后开始。</p>
         </div>
-        <div class="segmented" id="categoryFilter" role="group" aria-label="图片类型">
-          <button class="segment active" type="button" data-filter="all" aria-pressed="true">全部</button>
-          <button class="segment" type="button" data-filter="student" aria-pressed="false">学生答案</button>
-          <button class="segment" type="button" data-filter="material" aria-pressed="false">材料与答案</button>
+        <div class="results-controls" id="resultsControls">
+          <div class="segmented" id="categoryFilter" role="group" aria-label="文件来源">
+            <button class="segment active" type="button" data-filter="all" aria-pressed="true">全部</button>
+            <button class="segment" type="button" data-filter="student" aria-pressed="false">学生答案</button>
+            <button class="segment" type="button" data-filter="material" aria-pressed="false">材料与答案</button>
+          </div>
+          <label class="directory-toggle">
+            <input id="hideDirectoryFiles" type="checkbox" checked>
+            <span>隐藏未知文件</span>
+          </label>
         </div>
       </div>
 
@@ -59,8 +65,8 @@
       </div>
       <div class="image-list" id="imageList"></div>
       <div class="empty-state" id="emptyState">
-        <strong>暂无图片</strong>
-        <span>读取作业后，图片会按来源列在这里。</span>
+        <strong>暂无文件</strong>
+        <span>读取作业后，文件会按来源列在这里。</span>
       </div>
     </section>
   </main>
@@ -68,7 +74,7 @@
   <dialog class="preview-dialog" id="previewDialog">
     <div class="dialog-head">
       <div>
-        <strong id="previewTitle">图片预览</strong>
+        <strong id="previewTitle">文件预览</strong>
         <span id="previewCategory"></span>
       </div>
       <button class="icon-btn" id="previewClose" type="button" aria-label="关闭" title="关闭">
@@ -76,12 +82,19 @@
       </button>
     </div>
     <div class="preview-stage">
-      <img id="previewImage" alt="OSS 图片预览">
+      <img id="previewImage" alt="OSS 图片预览" hidden>
+      <iframe id="previewFrame" title="OSS 文件预览" sandbox hidden></iframe>
+      <audio id="previewAudio" controls preload="metadata" hidden></audio>
+      <video id="previewVideo" controls preload="metadata" playsinline hidden></video>
+      <div class="file-preview-fallback" id="previewFallback" hidden>
+        <strong id="previewExtension">FILE</strong>
+        <span id="previewFileName">该格式请使用系统应用打开</span>
+      </div>
     </div>
     <div class="preview-key" id="previewKey"></div>
     <div class="dialog-actions">
       <button class="secondary-btn" id="openOriginalBtn" type="button">浏览器打开</button>
-      <button class="primary-btn" id="replaceFromPreviewBtn" type="button">替换图片</button>
+      <button class="primary-btn" id="replaceFromPreviewBtn" type="button">替换文件</button>
     </div>
   </dialog>
 
@@ -96,7 +109,8 @@
       </button>
     </div>
     <div class="replace-preview">
-      <img id="replacementPreview" alt="待上传图片预览">
+      <img id="replacementPreview" alt="待上传文件预览" hidden>
+      <div class="replacement-file-icon" id="replacementFileIcon" hidden>FILE</div>
       <div>
         <strong id="replacementName"></strong>
         <span id="replacementSize"></span>
@@ -108,14 +122,14 @@
       <dt>远程 Key</dt>
       <dd id="replacementKey"></dd>
     </dl>
-    <div class="danger-note">此操作会覆盖远程同名图片，无法在本工具内撤销。</div>
+    <div class="danger-note">此操作会覆盖远程同名文件，无法在本工具内撤销。</div>
     <div class="dialog-actions">
       <button class="secondary-btn" id="replaceCancel" type="button">取消</button>
       <button class="danger-btn" id="replaceConfirm" type="button">确认替换</button>
     </div>
   </dialog>
 
-  <input id="imagePicker" type="file" accept=".jpg,.jpeg,.png,.gif,.bmp,.webp,.tif,.tiff,image/*" hidden>
+  <input id="filePicker" type="file" accept=".jpg,.jpeg,.png,.gif,.bmp,.webp,.tif,.tiff,.pdf,.doc,.docx,.rtf,.xls,.xlsx,.csv,.ppt,.pptx,.mp3,.m4a,.aac,.wav,.ogg,.flac,.mp4,.m4v,.mov,.webm,.mkv,.txt,.md,.json,.xml,.html,.htm,.zip,.rar,.7z" hidden>
   <div class="snackbar" id="snackbar" role="status" hidden></div>
 
   <script src="../common/theme.js"></script>

@@ -103,7 +103,7 @@
 
   async function replaceOssToolkitImage(payload = {}) {
     const base64 = String(payload.base64 || '');
-    if (!base64) return { code: 500, msg: '替换图片为空' };
+    if (!base64) return { code: 500, msg: '替换文件为空' };
 
     const uploadId = `${Date.now()}-${++sequence}`;
     const metadata = { ...payload, uploadId, expectedLength: base64.length };

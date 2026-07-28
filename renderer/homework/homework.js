@@ -267,7 +267,7 @@ function renderList(data) {
           </div>
         </div>
         <div class="r">
-          <div class="badge">statu=${state.statu}</div>
+          <div class="badge">statu=${state.statu} id:${escapeHtml(String(hwId || '--'))}</div>
           <button class="primary doBtn">${btnText}</button>
           ${state.statu === 2 ? '<button class="danger withdrawBtn" type="button">撤回提交</button>' : ''}
         </div>
