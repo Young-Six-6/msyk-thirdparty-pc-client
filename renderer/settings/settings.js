@@ -168,6 +168,50 @@ $('#debugRow')?.addEventListener('click', async () => {
   await writeDebugMode(!current);
 });
 
+function setTrustServerUI(enabled) {
+  const on = !!enabled;
+  $('#trustServerText').textContent = on ? '开启' : '关闭';
+  $('#trustServerSwitch').classList.toggle('on', on);
+  $('#trustServerNotice').hidden = !on;
+  $('#trustServerRow').setAttribute('aria-checked', String(on));
+}
+
+async function readTrustServer() {
+  try {
+    return !!(await window.msykAPI?.trustServerGet?.());
+  } catch (error) {
+    console.warn('[settings] trustServerGet failed', error);
+    return false;
+  }
+}
+
+async function toggleTrustServer() {
+  const current = await readTrustServer();
+  if (!current) {
+    const confirmed = window.confirm(
+      '开启后，RSA 校验失败的登录响应仍会被接受，无法确认其真实性。仅建议在确认服务器环境可信时使用。\n\n确定开启吗？'
+    );
+    if (!confirmed) return;
+  }
+  try {
+    const next = !!(await window.msykAPI?.trustServerSet?.(!current));
+    setTrustServerUI(next);
+  } catch (error) {
+    alert(error?.message || '保存设置失败');
+  }
+}
+
+(async function initTrustServer() {
+  setTrustServerUI(await readTrustServer());
+})();
+
+$('#trustServerRow')?.addEventListener('click', toggleTrustServer);
+$('#trustServerRow')?.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  event.preventDefault();
+  toggleTrustServer();
+});
+
 const passwordDialog = $('#passwordDialog');
 const passwordForm = $('#passwordForm');
 const passwordInputs = ['#oldPassword', '#newPassword', '#confirmPassword']

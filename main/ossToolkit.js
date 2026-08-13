@@ -352,6 +352,7 @@ function detectImage(buffer) {
 function compatibleFileTypes(targetExtension, uploadExtension) {
   if (!targetExtension) return true;
   if (targetExtension === uploadExtension) return true;
+  if (['htm', 'html'].includes(targetExtension) && ['htm', 'html'].includes(uploadExtension)) return true;
   const targetFamily = fileFamily(targetExtension);
   const uploadFamily = fileFamily(uploadExtension);
   return targetFamily === uploadFamily && ['image', 'audio', 'video'].includes(targetFamily);

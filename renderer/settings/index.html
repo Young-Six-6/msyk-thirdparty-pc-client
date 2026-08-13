@@ -70,6 +70,21 @@
           </span>
         </span>
       </div>
+      <div class="row clickable risky-setting" id="trustServerRow" role="switch" aria-checked="false" tabindex="0">
+        <span class="setting-copy">
+          <span class="k">始终信任服务器</span>
+          <span class="setting-description">仅当登录 RSA 校验失败时继续使用服务器返回的会话数据</span>
+        </span>
+        <span class="v debugValue">
+          <span id="trustServerText">关闭</span>
+          <span id="trustServerSwitch" class="switch" aria-hidden="true">
+            <span class="switch-dot"></span>
+          </span>
+        </span>
+      </div>
+      <div class="security-warning" id="trustServerNotice" hidden>
+        开启后无法确认登录响应来自可信服务器，仅用于兼容异常环境。
+      </div>
     </div>
   </div>
 

@@ -16,6 +16,27 @@ function decryptSavedPassword(encryptedPassword) {
   return safeStorage.decryptString(Buffer.from(String(encryptedPassword || ''), 'base64'));
 }
 
+function getLoginProfileId(profile = {}) {
+  const loginMode = profile.loginMode === 'id' ? 'id' : 'password';
+  const identity = loginMode === 'id' ? profile.userId : profile.username;
+  return `${loginMode}:${String(identity || '').trim().toLowerCase()}`;
+}
+
+function readSavedLoginProfiles(savedLogin) {
+  if (!savedLogin) return [];
+  if (Array.isArray(savedLogin.profiles)) return savedLogin.profiles.filter(Boolean);
+
+  const profile = {
+    loginMode: savedLogin.loginMode === 'id' ? 'id' : 'password',
+    username: savedLogin.username || '',
+    userId: savedLogin.userId || '',
+    password: savedLogin.password || '',
+    macAddress: savedLogin.macAddress || '',
+  };
+  profile.profileId = getLoginProfileId(profile);
+  return profile.profileId.endsWith(':') ? [] : [profile];
+}
+
 function registerApiIpc(ipcMain, apiClient) {
   ipcMain.handle('app:openExternal', async (event, value = '') => {
     try {
@@ -35,13 +56,31 @@ function registerApiIpc(ipcMain, apiClient) {
     return debugMode;
   });
 
-  ipcMain.handle('api:login', async (event, { userName, password, macAddress }) => {
+  ipcMain.handle('trustServer:get', () => !!readStore().trustServer);
+  ipcMain.handle('trustServer:set', (event, enabled) => {
+    const trustServer = !!enabled;
+    writeStore({ trustServer });
+    return trustServer;
+  });
+
+  ipcMain.handle('api:login', async (event, payload = {}) => {
     try {
-      const session = await apiClient.padLogin({
-        userName,
-        password,
-        macAddress: macAddress || '02:00:00:00:00:00',
-      });
+      const loginMode = payload.loginMode === 'id' ? 'id' : 'password';
+      const macAddress = payload.macAddress || '02:00:00:00:00:00';
+      const trustServer = !!readStore().trustServer;
+      const session = loginMode === 'id'
+        ? await apiClient.anhuiPadLogin({
+          userId: payload.userId,
+          macAddress,
+          versionCode: payload.versionCode || '35',
+          trustServer,
+        })
+        : await apiClient.padLogin({
+          userName: payload.userName,
+          password: payload.password,
+          macAddress,
+          trustServer,
+        });
       writeStore({ session });
       return { code: 200, data: session };
     } catch (e) {
@@ -64,12 +103,22 @@ function registerApiIpc(ipcMain, apiClient) {
       const savedLogin = readStore()?.savedLogin;
       if (!savedLogin) return { code: 200, data: null };
 
+      const profiles = readSavedLoginProfiles(savedLogin).map((profile) => ({
+        profileId: profile.profileId || getLoginProfileId(profile),
+        loginMode: profile.loginMode === 'id' ? 'id' : 'password',
+        username: profile.username || '',
+        userId: profile.userId || '',
+        password: profile.password ? decryptSavedPassword(profile.password) : '',
+        macAddress: profile.macAddress || '',
+      }));
+
       return {
         code: 200,
         data: {
-          username: savedLogin.username || '',
-          password: decryptSavedPassword(savedLogin.password),
-          macAddress: savedLogin.macAddress || '',
+          profiles,
+          selectedProfileId: profiles.some((profile) => profile.profileId === savedLogin.selectedProfileId)
+            ? savedLogin.selectedProfileId
+            : profiles[0]?.profileId || '',
         },
       };
     } catch (e) {
@@ -79,19 +128,57 @@ function registerApiIpc(ipcMain, apiClient) {
 
   ipcMain.handle('credentials:setSavedLogin', async (event, payload = {}) => {
     try {
-      const { remember, username = '', password = '', macAddress = '' } = payload;
+      const {
+        remember,
+        loginMode = 'password',
+        username = '',
+        userId = '',
+        password = '',
+        macAddress = '',
+      } = payload;
 
-      if (!remember) {
-        writeStore({ savedLogin: null });
+      const savedLogin = readStore()?.savedLogin;
+      let profiles = readSavedLoginProfiles(savedLogin);
+      const profileIdToRemove = String(payload.profileId || '');
+
+      if (payload.action === 'remove' || !remember) {
+        if (profileIdToRemove) {
+          profiles = profiles.filter((profile) => (
+            profile.profileId || getLoginProfileId(profile)
+          ) !== profileIdToRemove);
+        }
+        writeStore({
+          savedLogin: profiles.length ? {
+            version: 3,
+            profiles,
+            selectedProfileId: profiles[0].profileId || getLoginProfileId(profiles[0]),
+          } : null,
+        });
         return { code: 200 };
       }
 
+      const nextProfile = {
+        loginMode: loginMode === 'id' ? 'id' : 'password',
+        username: loginMode === 'id' ? '' : String(username || ''),
+        userId: loginMode === 'id' ? String(userId || '') : '',
+        password: loginMode === 'id' ? '' : encryptSavedPassword(password),
+        macAddress: String(macAddress || ''),
+      };
+      nextProfile.profileId = getLoginProfileId(nextProfile);
+      if (nextProfile.profileId.endsWith(':')) throw new Error('登录账号不能为空');
+
+      const previousProfileId = String(payload.previousProfileId || '');
+      profiles = profiles.filter((profile) => {
+        const id = profile.profileId || getLoginProfileId(profile);
+        return id !== nextProfile.profileId && (!previousProfileId || id !== previousProfileId);
+      });
+      profiles.push(nextProfile);
+
       writeStore({
         savedLogin: {
-          version: 1,
-          username: String(username || ''),
-          password: encryptSavedPassword(password),
-          macAddress: String(macAddress || ''),
+          version: 3,
+          profiles,
+          selectedProfileId: nextProfile.profileId,
         },
       });
       return { code: 200 };

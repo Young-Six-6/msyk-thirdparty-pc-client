@@ -62,11 +62,10 @@ const state = {
   snackbarTimer: 0,
 };
 
-const SUPPORTED_EXTENSIONS = new Set(
+const SUPPORTED_EXTENSIONS = new Set((
   'jpg jpeg png gif bmp webp tif tiff pdf doc docx rtf xls xlsx csv ppt pptx '
   + 'mp3 m4a aac wav ogg flac mp4 m4v mov webm mkv txt md json xml html htm zip rar 7z'
-    .split(' ')
-);
+).split(' '));
 const FILE_FAMILIES = {
   image: new Set('jpg jpeg png gif bmp webp tif tiff'.split(' ')),
   pdf: new Set(['pdf']),
@@ -121,6 +120,7 @@ function compatibleReplacement(item, file) {
   const uploadExtension = fileExtension(file.name);
   if (!SUPPORTED_EXTENSIONS.has(uploadExtension)) return false;
   if (!targetExtension || targetExtension === uploadExtension) return true;
+  if (['htm', 'html'].includes(targetExtension) && ['htm', 'html'].includes(uploadExtension)) return true;
   const targetFamily = fileFamily(targetExtension);
   return targetFamily === fileFamily(uploadExtension) && ['image', 'audio', 'video'].includes(targetFamily);
 }

@@ -6,11 +6,13 @@ import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.util.Locale;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -29,26 +31,123 @@ final class SecureLoginStore {
     }
 
     JSONObject get() throws Exception {
-        String encrypted = preferences.getString("password", "");
-        if (encrypted == null || encrypted.isEmpty()) return null;
+        JSONArray storedProfiles = readStoredProfiles();
+        if (storedProfiles.length() == 0) return null;
 
+        JSONArray profiles = new JSONArray();
+        for (int index = 0; index < storedProfiles.length(); index++) {
+            JSONObject stored = storedProfiles.optJSONObject(index);
+            if (stored == null) continue;
+            String loginMode = "id".equals(stored.optString("loginMode")) ? "id" : "password";
+            JSONObject profile = new JSONObject()
+                    .put("profileId", stored.optString("profileId", profileId(stored)))
+                    .put("loginMode", loginMode)
+                    .put("username", stored.optString("username", ""))
+                    .put("userId", stored.optString("userId", ""))
+                    .put("password", "id".equals(loginMode)
+                            ? "" : decrypt(stored.optString("password", "")))
+                    .put("macAddress", stored.optString("macAddress", ""));
+            profiles.put(profile);
+        }
+        if (profiles.length() == 0) return null;
+
+        String selectedProfileId = preferences.getString("selectedProfileId", "");
+        if (selectedProfileId == null || selectedProfileId.isEmpty()) {
+            selectedProfileId = profiles.getJSONObject(0).optString("profileId", "");
+        }
         return new JSONObject()
-                .put("username", preferences.getString("username", ""))
-                .put("password", decrypt(encrypted))
-                .put("macAddress", preferences.getString("macAddress", ""));
+                .put("profiles", profiles)
+                .put("selectedProfileId", selectedProfileId);
     }
 
     void set(JSONObject payload) throws Exception {
-        if (!payload.optBoolean("remember", false)) {
-            preferences.edit().clear().apply();
+        JSONArray profiles = readStoredProfiles();
+        String profileIdToRemove = payload.optString("profileId", "");
+        if ("remove".equals(payload.optString("action", ""))
+                || !payload.optBoolean("remember", false)) {
+            if (!profileIdToRemove.isEmpty()) profiles = withoutProfiles(
+                    profiles, profileIdToRemove, "");
+            saveProfiles(profiles, profiles.length() > 0
+                    ? profiles.getJSONObject(0).optString("profileId", "") : "");
             return;
         }
 
+        String loginMode = "id".equals(payload.optString("loginMode", "password"))
+                ? "id" : "password";
+        JSONObject profile = new JSONObject()
+                .put("loginMode", loginMode)
+                .put("username", "id".equals(loginMode) ? "" : payload.optString("username", ""))
+                .put("userId", "id".equals(loginMode) ? payload.optString("userId", "") : "")
+                .put("password", "id".equals(loginMode)
+                        ? "" : encrypt(payload.optString("password", "")))
+                .put("macAddress", payload.optString("macAddress", ""));
+        String nextProfileId = profileId(profile);
+        if (nextProfileId.endsWith(":")) throw new IllegalArgumentException("登录账号不能为空");
+        profile.put("profileId", nextProfileId);
+
+        profiles = withoutProfiles(
+                profiles, nextProfileId, payload.optString("previousProfileId", ""));
+        profiles.put(profile);
+        saveProfiles(profiles, nextProfileId);
+    }
+
+    private JSONArray readStoredProfiles() throws Exception {
+        String rawProfiles = preferences.getString("profiles", "");
+        if (rawProfiles != null && !rawProfiles.isEmpty()) return new JSONArray(rawProfiles);
+
+        String loginMode = "id".equals(preferences.getString("loginMode", "password"))
+                ? "id" : "password";
+        String username = preferences.getString("username", "");
+        String userId = preferences.getString("userId", "");
+        String password = preferences.getString("password", "");
+        JSONObject legacy = new JSONObject()
+                .put("loginMode", loginMode)
+                .put("username", username == null ? "" : username)
+                .put("userId", userId == null ? "" : userId)
+                .put("password", password == null ? "" : password)
+                .put("macAddress", preferences.getString("macAddress", ""));
+        String legacyId = profileId(legacy);
+        if (legacyId.endsWith(":") || (!"id".equals(loginMode) && legacy.optString("password").isEmpty())) {
+            return new JSONArray();
+        }
+        legacy.put("profileId", legacyId);
+        return new JSONArray().put(legacy);
+    }
+
+    private JSONArray withoutProfiles(JSONArray profiles, String profileId, String previousProfileId) {
+        JSONArray filtered = new JSONArray();
+        for (int index = 0; index < profiles.length(); index++) {
+            JSONObject profile = profiles.optJSONObject(index);
+            if (profile == null) continue;
+            String currentId = profile.optString("profileId", profileId(profile));
+            if (currentId.equals(profileId) || (!previousProfileId.isEmpty()
+                    && currentId.equals(previousProfileId))) continue;
+            filtered.put(profile);
+        }
+        return filtered;
+    }
+
+    private void saveProfiles(JSONArray profiles, String selectedProfileId) {
+        if (profiles.length() == 0) {
+            preferences.edit().clear().apply();
+            return;
+        }
         preferences.edit()
-                .putString("username", payload.optString("username", ""))
-                .putString("password", encrypt(payload.optString("password", "")))
-                .putString("macAddress", payload.optString("macAddress", ""))
+                .putString("profiles", profiles.toString())
+                .putString("selectedProfileId", selectedProfileId)
+                .remove("loginMode")
+                .remove("username")
+                .remove("userId")
+                .remove("password")
+                .remove("macAddress")
                 .apply();
+    }
+
+    private String profileId(JSONObject profile) {
+        String loginMode = "id".equals(profile.optString("loginMode")) ? "id" : "password";
+        String identity = "id".equals(loginMode)
+                ? profile.optString("userId", "") : profile.optString("username", "");
+        return loginMode + ":" + identity.trim().toLowerCase(Locale.ROOT);
     }
 
     private SecretKey getOrCreateKey() throws Exception {

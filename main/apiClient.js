@@ -141,6 +141,39 @@ function decodeServerSignToSessionSign(serverSignB64, publicKey64) {
   return token + userId;
 }
 
+function resolveSessionSign({ serverSign, publicKey64, data, info, studentId, trustServer = false }) {
+  try {
+    if (!serverSign) throw new Error('登录响应缺少 serverSign');
+    return {
+      sessionSign: decodeServerSignToSessionSign(serverSign, publicKey64),
+      serverTrustBypass: false,
+      serverTrustWarning: '',
+    };
+  } catch (error) {
+    if (!trustServer) throw error;
+
+    const nested = data?.data && typeof data.data === 'object' ? data.data : {};
+    const directSessionSign =
+      info?.sessionSign || data?.sessionSign || nested.sessionSign || '';
+    const token =
+      info?.token || info?.authToken ||
+      data?.token || data?.authToken ||
+      nested.token || nested.authToken || '';
+    const fallbackSign = String(
+      directSessionSign || (token && studentId ? `${token}${studentId}` : '') || serverSign || ''
+    ).trim();
+    if (!fallbackSign) {
+      throw new Error(`RSA 校验失败，且服务器未返回可用的会话数据：${error?.message || error}`);
+    }
+
+    return {
+      sessionSign: fallbackSign,
+      serverTrustBypass: true,
+      serverTrustWarning: '服务器 RSA 数据校验失败，已按“始终信任服务器”设置继续登录。当前会话安全性无法确认，部分功能可能不可用。',
+    };
+  }
+}
+
 
 async function requestForm({ url, method = 'POST', form = {}, headers = {} }) {
   const body = encodeForm(form);
@@ -224,6 +257,7 @@ class ApiClient {
       userType: null,
       gradeCode: '',
       gradeName: '',
+      loginMode: 'password',
     };
   }
 
@@ -243,6 +277,7 @@ class ApiClient {
         userType: null,
         gradeCode: '',
         gradeName: '',
+        loginMode: 'password',
       };
       return;
     }
@@ -260,6 +295,7 @@ class ApiClient {
     macAddress = '02:00:00:00:00:00',
     sn = 'unknown',
     versionCode = '35',
+    trustServer = false,
   }) {
     if (!userName || !password) throw new Error('padLogin 缺少 userName/password');
 
@@ -306,10 +342,6 @@ class ApiClient {
 
     const serverSign =
       data.serverSign || data.sign || data.data?.serverSign || data.data?.sign || '';
-    if (!serverSign) throw new Error('padLogin 缺少 serverSign');
-
-    const sessionSign = decodeServerSignToSessionSign(serverSign, this.publicKey64);
-
     // 登录态字段
     // studentId 在 InfoMap.id
     const studentId =
@@ -354,9 +386,17 @@ class ApiClient {
     const gradeName = info.gradeName || info.gredeName || data.gradeName || data.gredeName
       || data.data?.gradeName || data.data?.gredeName || '';
     const userNameOut = info.userName || data.userName || data.data?.userName || userName;
+    const trustResult = resolveSessionSign({
+      serverSign,
+      publicKey64: this.publicKey64,
+      data,
+      info,
+      studentId,
+      trustServer,
+    });
 
     const session = {
-      sessionSign,
+      sessionSign: trustResult.sessionSign,
       studentId,
       unitId,
       schoolId,
@@ -369,9 +409,93 @@ class ApiClient {
       userType,
       gradeCode,
       gradeName,
+      loginMode: 'password',
       macAddress,
       sn,
       versionCode,
+      serverTrustBypass: trustResult.serverTrustBypass,
+      serverTrustWarning: trustResult.serverTrustWarning,
+    };
+
+    this.setSession(session);
+    return session;
+  }
+
+  async anhuiPadLogin({
+    userId,
+    macAddress = '02:00:00:00:00:00',
+    versionCode = '35',
+    sn = 'unknown',
+    trustServer = false,
+  }) {
+    if (!userId) throw new Error('ID 登录缺少用户 ID');
+
+    const params = { userId, macAddress, versionCode, sn };
+    const salt = nowSalt();
+    const sign = '';
+    const form = { ...params, salt, sign, key: buildKey(params, salt, sign, this.secretKey) };
+    const { status, data, raw } = await requestForm({
+      url: `${this.baseUrl}/ws/app/anhuiPadLogin`,
+      method: 'POST',
+      form,
+      headers: { 'user-agent': this.userAgent, 'accept-encoding': 'gzip' },
+    });
+
+    if (status !== 200) throw new Error(`ID 登录 HTTP ${status}`);
+    if (!data || typeof data !== 'object') {
+      throw new Error(`ID 登录响应异常：${raw?.slice?.(0, 200) || raw}`);
+    }
+
+    const code = String(data.code ?? '');
+    if (code !== '10000') {
+      const knownMessage = code === '20101'
+        ? '用户 ID 不存在'
+        : code === '20102' ? '该账号不支持 ID 登录' : '';
+      throw new Error(data.message || data.msg || knownMessage || `ID 登录 code=${code}`);
+    }
+
+    const nested = data.data && typeof data.data === 'object' ? data.data : {};
+    const info = data.InfoMap || data.infoMap || nested.InfoMap || nested.infoMap || {};
+    const userTypeValue = info.userType ?? data.userType ?? nested.userType;
+    const userType = userTypeValue === undefined || userTypeValue === null || userTypeValue === ''
+      ? null
+      : Number(userTypeValue);
+    if (userType !== null && userType !== 1) {
+      throw new Error('本应用仅支持学生账号，请使用学生账号登录');
+    }
+
+    const serverSign = data.serverSign || data.sign || nested.serverSign || nested.sign || '';
+
+    const studentId = info.id || data.studentId || nested.studentId || data.userId || nested.userId || userId;
+    const unitId = info.unitId || data.unitId || nested.unitId || data.schoolId || nested.schoolId || '';
+    if (!studentId || !unitId) throw new Error('ID 登录响应缺少 studentId/unitId');
+
+    const trustResult = serverSign
+      ? resolveSessionSign({ serverSign, publicKey64: this.publicKey64, data, info, studentId, trustServer })
+      : { sessionSign: '', serverTrustBypass: false, serverTrustWarning: '' };
+    const session = {
+      sessionSign: trustResult.sessionSign,
+      studentId,
+      unitId,
+      schoolId: data.schoolId || nested.schoolId || unitId,
+      schoolName: info.schoolName || data.schoolName || nested.schoolName || '',
+      classId: info.classId || info.groupId || data.classId || data.groupId
+        || nested.classId || nested.groupId || '',
+      className: info.groupName || info.className || data.groupName || data.className
+        || nested.groupName || nested.className || '',
+      ip: data.ip || nested.ip || '',
+      userName: info.userName || data.userName || nested.userName || userId,
+      realName: info.realName || data.realName || nested.realName || '',
+      userType,
+      gradeCode: info.gradeCode || data.gradeCode || nested.gradeCode || '',
+      gradeName: info.gradeName || info.gredeName || data.gradeName || data.gredeName
+        || nested.gradeName || nested.gredeName || '',
+      loginMode: 'id',
+      macAddress,
+      sn,
+      versionCode,
+      serverTrustBypass: trustResult.serverTrustBypass,
+      serverTrustWarning: trustResult.serverTrustWarning,
     };
 
     this.setSession(session);
@@ -380,8 +504,11 @@ class ApiClient {
 
   async postSigned(path, params = {}) {
     const salt = nowSalt();
-    const sign = this.session.sessionSign;
-    if (!sign) throw new Error('Missing sessionSign：请先 padLogin 或 setSession({sessionSign})');
+    const sign = String(this.session.sessionSign || '');
+    // 原版安徽平板登录不下发 sign，后续请求由拦截器按空 sign 计算 key。
+    if (!sign && this.session.loginMode !== 'id') {
+      throw new Error('Missing sessionSign：请先 padLogin 或 setSession({sessionSign})');
+    }
 
     const key = buildKey(params, salt, sign, this.secretKey);
     const form = { ...params, salt, sign, key };

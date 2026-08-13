@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Build;
 import android.util.Base64;
 
 import org.json.JSONArray;
@@ -72,7 +73,7 @@ final class MsykApiClient {
     }
 
     boolean hasSession() {
-        return !sessionValue("sessionSign").isEmpty()
+        return (!sessionValue("sessionSign").isEmpty() || "id".equals(sessionValue("loginMode")))
                 && !sessionValue("studentId").isEmpty()
                 && !sessionValue("unitId").isEmpty();
     }
@@ -102,6 +103,12 @@ final class MsykApiClient {
                 boolean enabled = payload.optBoolean("enabled", false);
                 preferences.edit().putBoolean("debugMode", enabled).apply();
                 return enabled;
+            case "trustServerGet":
+                return preferences.getBoolean("trustServer", false);
+            case "trustServerSet":
+                boolean trustServer = payload.optBoolean("enabled", false);
+                preferences.edit().putBoolean("trustServer", trustServer).apply();
+                return trustServer;
             case "homeStats":
                 return wrap(postSigned("/ws/student/statisticUsedInfo", params(
                         "studentId", requireSession("studentId"))));
@@ -280,6 +287,10 @@ final class MsykApiClient {
     }
 
     private JSONObject login(JSONObject payload) throws Exception {
+        if ("id".equals(payload.optString("loginMode", "password"))) {
+            return anhuiPadLogin(payload);
+        }
+
         String userName = required(payload, "userName");
         String password = required(payload, "password");
         String macAddress = value(payload, "macAddress", "02:00:00:00:00:00");
@@ -306,8 +317,6 @@ final class MsykApiClient {
                 data.optString("sign", ""),
                 nested == null ? "" : nested.optString("serverSign", ""),
                 nested == null ? "" : nested.optString("sign", ""));
-        if (serverSign.isEmpty()) throw new IllegalStateException("padLogin 缺少 serverSign");
-
         JSONObject info = data.optJSONObject("InfoMap");
         if (info == null) info = data.optJSONObject("infoMap");
         if (info == null && nested != null) info = nested.optJSONObject("InfoMap");
@@ -328,8 +337,12 @@ final class MsykApiClient {
             throw new IllegalStateException("登录响应缺少 studentId/unitId");
         }
 
+        SessionSignResult trustResult = resolveServerSessionSign(
+                data, nested, info, serverSign, studentId,
+                preferences.getBoolean("trustServer", false));
+
         session = new JSONObject()
-                .put("sessionSign", decodeServerSign(serverSign))
+                .put("sessionSign", trustResult.sessionSign)
                 .put("studentId", studentId)
                 .put("unitId", unitId)
                 .put("schoolId", firstNonEmpty(data.optString("schoolId", ""), unitId))
@@ -362,9 +375,124 @@ final class MsykApiClient {
                         data.optString("gradeName", ""), data.optString("gredeName", ""),
                         nested == null ? "" : nested.optString("gradeName", ""),
                         nested == null ? "" : nested.optString("gredeName", "")))
+                .put("loginMode", "password")
                 .put("macAddress", macAddress)
                 .put("sn", sn)
-                .put("versionCode", versionCode);
+                .put("versionCode", versionCode)
+                .put("serverTrustBypass", trustResult.bypassed)
+                .put("serverTrustWarning", trustResult.warning);
+        preferences.edit().putString("session", session.toString()).apply();
+        return ok(new JSONObject(session.toString()));
+    }
+
+    private JSONObject anhuiPadLogin(JSONObject payload) throws Exception {
+        String userId = required(payload, "userId");
+        String macAddress = value(payload, "macAddress", "02:00:00:00:00:00");
+        String versionCode = value(payload, "versionCode", String.valueOf(Build.VERSION.SDK_INT));
+        String sn = value(payload, "sn", "unknown");
+
+        Map<String, String> loginParams = params(
+                "userId", userId,
+                "macAddress", macAddress,
+                "versionCode", versionCode,
+                "sn", sn);
+        String salt = String.valueOf(System.currentTimeMillis());
+        Map<String, String> form = new LinkedHashMap<>(loginParams);
+        form.put("salt", salt);
+        form.put("sign", "");
+        form.put("key", buildKey(loginParams, salt, ""));
+
+        ApiResponse response = request(
+                BASE_URL + "/ws/app/anhuiPadLogin",
+                "POST",
+                form,
+                null);
+        JSONObject data = requireBusiness(response, "ID 登录");
+        JSONObject nested = data.optJSONObject("data");
+        JSONObject info = data.optJSONObject("InfoMap");
+        if (info == null) info = data.optJSONObject("infoMap");
+        if (info == null && nested != null) info = nested.optJSONObject("InfoMap");
+        if (info == null && nested != null) info = nested.optJSONObject("infoMap");
+        if (info == null) info = new JSONObject();
+
+        String userTypeText = firstNonEmpty(
+                info.optString("userType", ""),
+                data.optString("userType", ""),
+                nested == null ? "" : nested.optString("userType", ""));
+        if (!userTypeText.isEmpty() && !"1".equals(userTypeText)) {
+            throw new IllegalArgumentException("本应用仅支持学生账号，请使用学生账号登录");
+        }
+
+        String serverSign = firstNonEmpty(
+                data.optString("serverSign", ""),
+                data.optString("sign", ""),
+                nested == null ? "" : nested.optString("serverSign", ""),
+                nested == null ? "" : nested.optString("sign", ""));
+        String studentId = firstNonEmpty(
+                info.optString("id", ""),
+                data.optString("studentId", ""),
+                nested == null ? "" : nested.optString("studentId", ""),
+                data.optString("userId", ""),
+                nested == null ? "" : nested.optString("userId", ""),
+                userId);
+        String unitId = firstNonEmpty(
+                info.optString("unitId", ""),
+                data.optString("unitId", ""),
+                nested == null ? "" : nested.optString("unitId", ""),
+                data.optString("schoolId", ""),
+                nested == null ? "" : nested.optString("schoolId", ""));
+        if (studentId.isEmpty() || unitId.isEmpty()) {
+            throw new IllegalStateException("ID 登录响应缺少 studentId/unitId");
+        }
+
+        SessionSignResult trustResult = serverSign.isEmpty()
+                ? new SessionSignResult("", false, "")
+                : resolveServerSessionSign(
+                        data, nested, info, serverSign, studentId,
+                        preferences.getBoolean("trustServer", false));
+        session = new JSONObject()
+                .put("sessionSign", trustResult.sessionSign)
+                .put("studentId", studentId)
+                .put("unitId", unitId)
+                .put("schoolId", firstNonEmpty(
+                        data.optString("schoolId", ""),
+                        nested == null ? "" : nested.optString("schoolId", ""), unitId))
+                .put("schoolName", firstNonEmpty(
+                        info.optString("schoolName", ""), data.optString("schoolName", ""),
+                        nested == null ? "" : nested.optString("schoolName", "")))
+                .put("classId", firstNonEmpty(
+                        info.optString("classId", ""), info.optString("groupId", ""),
+                        data.optString("classId", ""), data.optString("groupId", ""),
+                        nested == null ? "" : nested.optString("classId", ""),
+                        nested == null ? "" : nested.optString("groupId", "")))
+                .put("className", firstNonEmpty(
+                        info.optString("groupName", ""), info.optString("className", ""),
+                        data.optString("groupName", ""), data.optString("className", ""),
+                        nested == null ? "" : nested.optString("groupName", ""),
+                        nested == null ? "" : nested.optString("className", "")))
+                .put("ip", firstNonEmpty(data.optString("ip", ""),
+                        nested == null ? "" : nested.optString("ip", "")))
+                .put("userName", firstNonEmpty(
+                        info.optString("userName", ""), data.optString("userName", ""),
+                        nested == null ? "" : nested.optString("userName", ""), userId))
+                .put("realName", firstNonEmpty(
+                        info.optString("realName", ""), data.optString("realName", ""),
+                        nested == null ? "" : nested.optString("realName", "")))
+                .put("userType", userTypeText.isEmpty() ? JSONObject.NULL : 1)
+                .put("gradeCode", firstNonEmpty(
+                        info.optString("gradeCode", ""), data.optString("gradeCode", ""),
+                        nested == null ? "" : nested.optString("gradeCode", "")))
+                .put("gradeName", firstNonEmpty(
+                        info.optString("gradeName", ""), info.optString("gredeName", ""),
+                        data.optString("gradeName", ""), data.optString("gredeName", ""),
+                        nested == null ? "" : nested.optString("gradeName", ""),
+                        nested == null ? "" : nested.optString("gredeName", "")))
+                .put("loginMode", "id")
+                .put("macAddress", macAddress)
+                .put("sn", sn)
+                .put("versionCode", versionCode)
+                .put("serverTrustBypass", trustResult.bypassed)
+                .put("serverTrustWarning", trustResult.warning);
         preferences.edit().putString("session", session.toString()).apply();
         return ok(new JSONObject(session.toString()));
     }
@@ -856,7 +984,7 @@ final class MsykApiClient {
                 "endHomeworkModel", value(payload, "endHomeworkModel", "1"),
                 "modifyNum", value(payload, "modifyNum", "0"));
         String salt = String.valueOf(System.currentTimeMillis());
-        String sign = requireSession("sessionSign");
+        String sign = requestSign();
         Map<String, String> query = new LinkedHashMap<>(signed);
         query.put("salt", salt);
         query.put("sign", sign);
@@ -1774,6 +1902,7 @@ final class MsykApiClient {
     private static boolean compatibleToolkitFileTypes(String targetExtension, String uploadExtension) {
         if (targetExtension == null || targetExtension.isEmpty()) return true;
         if (targetExtension.equals(uploadExtension)) return true;
+        if (targetExtension.matches("html|htm") && uploadExtension.matches("html|htm")) return true;
         String targetFamily = toolkitFileFamily(targetExtension);
         return targetFamily.equals(toolkitFileFamily(uploadExtension))
                 && targetFamily.matches("image|audio|video");
@@ -1898,13 +2027,22 @@ final class MsykApiClient {
     }
 
     private ApiResponse postSigned(String path, Map<String, String> values) throws Exception {
-        String sign = requireSession("sessionSign");
+        String sign = requestSign();
         String salt = String.valueOf(System.currentTimeMillis());
         Map<String, String> form = new LinkedHashMap<>(values);
         form.put("salt", salt);
         form.put("sign", sign);
         form.put("key", buildKey(values, salt, sign));
         return request(BASE_URL + path, "POST", form, null);
+    }
+
+    private String requestSign() {
+        String sign = sessionValue("sessionSign");
+        // 安徽平板登录沿用原版空 sign 请求，密码登录仍必须具备服务端签名。
+        if (sign.isEmpty() && !"id".equals(sessionValue("loginMode"))) {
+            throw new IllegalStateException("会话缺少 sessionSign，请重新登录");
+        }
+        return sign;
     }
 
     private ApiResponse request(
@@ -2048,6 +2186,45 @@ final class MsykApiClient {
         return parts[1] + parts[0];
     }
 
+    private static SessionSignResult resolveServerSessionSign(
+            JSONObject data,
+            JSONObject nested,
+            JSONObject info,
+            String serverSign,
+            String studentId,
+            boolean trustServer) throws Exception {
+        try {
+            if (serverSign == null || serverSign.isEmpty()) {
+                throw new IllegalStateException("登录响应缺少 serverSign");
+            }
+            return new SessionSignResult(decodeServerSign(serverSign), false, "");
+        } catch (Exception error) {
+            if (!trustServer) throw error;
+
+            String directSessionSign = firstNonEmpty(
+                    info.optString("sessionSign", ""),
+                    data.optString("sessionSign", ""),
+                    nested == null ? "" : nested.optString("sessionSign", ""));
+            String token = firstNonEmpty(
+                    info.optString("token", ""), info.optString("authToken", ""),
+                    data.optString("token", ""), data.optString("authToken", ""),
+                    nested == null ? "" : nested.optString("token", ""),
+                    nested == null ? "" : nested.optString("authToken", ""));
+            String fallbackSign = firstNonEmpty(
+                    directSessionSign,
+                    !token.isEmpty() && !studentId.isEmpty() ? token + studentId : "",
+                    serverSign);
+            if (fallbackSign.isEmpty()) {
+                throw new IllegalStateException(
+                        "RSA 校验失败，且服务器未返回可用的会话数据：" + error.getMessage());
+            }
+            return new SessionSignResult(
+                    fallbackSign,
+                    true,
+                    "服务器 RSA 数据校验失败，已按“始终信任服务器”设置继续登录。当前会话安全性无法确认，部分功能可能不可用。");
+        }
+    }
+
     private static String encodeForm(Map<String, String> values) throws Exception {
         StringBuilder result = new StringBuilder();
         for (Map.Entry<String, String> entry : values.entrySet()) {
@@ -2151,6 +2328,18 @@ final class MsykApiClient {
         QuestionMeta(String order, int type) {
             this.order = order;
             this.type = type;
+        }
+    }
+
+    private static final class SessionSignResult {
+        final String sessionSign;
+        final boolean bypassed;
+        final String warning;
+
+        SessionSignResult(String sessionSign, boolean bypassed, String warning) {
+            this.sessionSign = sessionSign;
+            this.bypassed = bypassed;
+            this.warning = warning;
         }
     }
 

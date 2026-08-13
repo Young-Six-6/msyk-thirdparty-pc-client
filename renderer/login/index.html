@@ -12,14 +12,30 @@
 <body data-page="login">
   <div class="box">
     <h1>用户登录</h1>
+    <div class="trust-warning" id="trustServerWarning" hidden>
+      “始终信任服务器”已开启。RSA 校验失败时仍会继续登录，请确认当前网络和服务器可信。
+    </div>
     <div class="card">
-      <input id="username" placeholder="用户名" autocomplete="off"/>
-      <input id="password" placeholder="密码" type="password" autocomplete="off"/>
+      <div class="login-mode" role="group" aria-label="登录方式">
+        <button class="login-mode__option is-active" type="button" data-login-mode="password" aria-pressed="true">密码登录</button>
+        <button class="login-mode__option" type="button" data-login-mode="id" aria-pressed="false">ID 登录</button>
+      </div>
+
+      <div id="passwordFields" class="login-fields">
+        <input id="username" list="savedUsernameList" placeholder="用户名" autocomplete="username"/>
+        <datalist id="savedUsernameList"></datalist>
+        <input id="password" placeholder="密码" type="password" autocomplete="current-password"/>
+      </div>
+      <div id="idFields" class="login-fields" hidden>
+        <input id="userId" list="savedUserIdList" placeholder="用户 ID" autocomplete="off" inputmode="text"/>
+        <datalist id="savedUserIdList"></datalist>
+      </div>
       <input id="macAddress" type="text" placeholder="MAC 地址（可选，默认 02:00:00:00:00:00）" />
       
       <label class="remember-label">
-        <input id="remember" type="checkbox" /> 记住密码
+        <input id="remember" type="checkbox" /> <span id="rememberText">记住密码</span>
       </label>
+      <button id="removeSavedLogin" class="remove-saved-login" type="button" hidden>删除当前账号</button>
 
       <button id="btn">登录</button>
       <p id="tips"></p>

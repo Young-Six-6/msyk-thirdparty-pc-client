@@ -34,6 +34,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getSavedLogin: () => ipcRenderer.invoke('credentials:getSavedLogin'),
   setSavedLogin: (payload) => ipcRenderer.invoke('credentials:setSavedLogin', payload),
   changePassword: (payload) => ipcRenderer.invoke('account:changePassword', payload),
+  trustServerGet: () => ipcRenderer.invoke('trustServer:get'),
+  trustServerSet: (enabled) => ipcRenderer.invoke('trustServer:set', !!enabled),
 
   // ===== home =====
   homeStats: () => ipcRenderer.invoke('home:stats'),

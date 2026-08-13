@@ -509,6 +509,8 @@
     getSavedLogin: () => invoke('getSavedLogin'),
     setSavedLogin: (payload) => invoke('setSavedLogin', payload),
     changePassword: (payload) => invoke('changePassword', payload),
+    trustServerGet: () => invoke('trustServerGet'),
+    trustServerSet: (enabled) => invoke('trustServerSet', { enabled: !!enabled }),
     homeStats: () => invoke('homeStats'),
     hwSubjects: () => invoke('hwSubjects'),
     hwList: (payload) => invoke('hwList', payload),

@@ -126,6 +126,38 @@ body{
   background:var(--accent);
 }
 
+.risky-setting{
+  align-items:center;
+}
+
+.setting-copy{
+  display:grid;
+  flex:1;
+  gap:4px;
+  min-width:0;
+}
+
+.setting-copy .k{
+  width:auto;
+}
+
+.setting-description{
+  color:var(--muted);
+  font-size:12px;
+  line-height:1.45;
+}
+
+.security-warning{
+  margin-top:8px;
+  padding:10px 12px;
+  border:1px solid color-mix(in srgb,var(--danger) 40%,var(--border));
+  border-radius:8px;
+  background:color-mix(in srgb,var(--danger) 10%,transparent);
+  color:var(--danger);
+  font-size:12px;
+  line-height:1.5;
+}
+
 body[data-page="settings"] .row.color-setting{
   display:flex;
   flex-direction:column;

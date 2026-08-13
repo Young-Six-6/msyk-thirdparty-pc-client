@@ -23,7 +23,10 @@ function createWindow() {
   mainWindow.setMenuBarVisibility(false);
 
   const store = readStore();
-  const hasSession = store?.session?.sessionSign || store?.session?.sign;
+  const savedSession = store?.session;
+  const hasSession = savedSession?.sessionSign
+    || savedSession?.sign
+    || (savedSession?.loginMode === 'id' && savedSession?.studentId && savedSession?.unitId);
 
   if (hasSession) {
     mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'main', 'index.html'));
