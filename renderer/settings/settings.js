@@ -212,6 +212,49 @@ $('#trustServerRow')?.addEventListener('keydown', (event) => {
   toggleTrustServer();
 });
 
+function setAlwaysEmptySignUI(enabled) {
+  const on = !!enabled;
+  $('#alwaysEmptySignText').textContent = on ? '开启' : '关闭';
+  $('#alwaysEmptySignSwitch').classList.toggle('on', on);
+  $('#alwaysEmptySignRow').setAttribute('aria-checked', String(on));
+}
+
+async function readAlwaysEmptySign() {
+  try {
+    return !!(await window.msykAPI?.alwaysEmptySignGet?.());
+  } catch (error) {
+    console.warn('[settings] alwaysEmptySignGet failed', error);
+    return false;
+  }
+}
+
+async function toggleAlwaysEmptySign() {
+  const current = await readAlwaysEmptySign();
+  if (!current) {
+    const confirmed = window.confirm(
+      '开启后，所有请求都将发送空 sign，可能导致部分或全部功能无法正常使用。此设置会在下次启动时自动关闭。\n\n确定开启吗？'
+    );
+    if (!confirmed) return;
+  }
+  try {
+    const next = !!(await window.msykAPI?.alwaysEmptySignSet?.(!current));
+    setAlwaysEmptySignUI(next);
+  } catch (error) {
+    alert(error?.message || '保存设置失败');
+  }
+}
+
+(async function initAlwaysEmptySign() {
+  setAlwaysEmptySignUI(await readAlwaysEmptySign());
+})();
+
+$('#alwaysEmptySignRow')?.addEventListener('click', toggleAlwaysEmptySign);
+$('#alwaysEmptySignRow')?.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  event.preventDefault();
+  toggleAlwaysEmptySign();
+});
+
 const passwordDialog = $('#passwordDialog');
 const passwordForm = $('#passwordForm');
 const passwordInputs = ['#oldPassword', '#newPassword', '#confirmPassword']

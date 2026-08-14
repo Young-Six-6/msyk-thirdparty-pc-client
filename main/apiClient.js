@@ -259,6 +259,26 @@ class ApiClient {
       gradeName: '',
       loginMode: 'password',
     };
+    this.alwaysEmptySign = false;
+  }
+
+  setAlwaysEmptySign(enabled) {
+    this.alwaysEmptySign = !!enabled;
+    return this.alwaysEmptySign;
+  }
+
+  getAlwaysEmptySign() {
+    return this.alwaysEmptySign;
+  }
+
+  requestSign() {
+    if (this.alwaysEmptySign) return '';
+
+    const sign = String(this.session.sessionSign || '');
+    if (!sign && this.session.loginMode !== 'id') {
+      throw new Error('Missing sessionSign：请先 padLogin 或 setSession({sessionSign})');
+    }
+    return sign;
   }
 
   setSession(obj = {}) {
@@ -504,11 +524,7 @@ class ApiClient {
 
   async postSigned(path, params = {}) {
     const salt = nowSalt();
-    const sign = String(this.session.sessionSign || '');
-    // 原版安徽平板登录不下发 sign，后续请求由拦截器按空 sign 计算 key。
-    if (!sign && this.session.loginMode !== 'id') {
-      throw new Error('Missing sessionSign：请先 padLogin 或 setSession({sessionSign})');
-    }
+    const sign = this.requestSign();
 
     const key = buildKey(params, salt, sign, this.secretKey);
     const form = { ...params, salt, sign, key };
@@ -1736,13 +1752,13 @@ class ApiClient {
     isShowAnswer = 1,
     endHomeworkModel = 1,
   }) {
-    const { studentId, unitId, sessionSign } = this.session;
+    const { studentId, unitId } = this.session;
     if (!studentId) throw new Error('Missing studentId：请先登录');
     if (!unitId) throw new Error('Missing unitId：请先登录');
     if (!homeworkId) throw new Error('Missing homeworkId');
 
     const salt = String(Date.now());
-    const sign = String(sessionSign || '');
+    const sign = this.requestSign();
 
     const paramsForKey = {
       studentId: String(studentId),

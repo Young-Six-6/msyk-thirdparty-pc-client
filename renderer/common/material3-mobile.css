@@ -730,6 +730,22 @@
     border-radius: 12px;
   }
 
+  body[data-page="settings"] .row.clickable,
+  body[data-page="settings"] .row.clickable:hover,
+  body[data-page="settings"] .row.clickable:active,
+  body[data-page="settings"] .row.clickable:focus,
+  body[data-page="settings"] .row.clickable:focus-visible {
+    margin-right: 0 !important;
+    margin-left: 0 !important;
+    padding-right: 0 !important;
+    padding-left: 0 !important;
+    outline: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    filter: none !important;
+    transform: none !important;
+  }
+
   body[data-page="me"] .k,
   body[data-page="settings"] .k,
   body[data-page="about"] .k {

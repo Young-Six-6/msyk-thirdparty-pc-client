@@ -63,6 +63,7 @@ final class MsykApiClient {
     private final Context context;
     private final Map<String, PendingUpload> pendingUploads = new LinkedHashMap<>();
     private JSONObject session;
+    private boolean alwaysEmptySign;
 
     MsykApiClient(Context context) {
         this.context = context;
@@ -70,6 +71,7 @@ final class MsykApiClient {
         secureLoginStore = new SecureLoginStore(context);
         session = parseObject(preferences.getString("session", ""));
         if (session == null) session = new JSONObject();
+        alwaysEmptySign = false;
     }
 
     boolean hasSession() {
@@ -109,6 +111,11 @@ final class MsykApiClient {
                 boolean trustServer = payload.optBoolean("enabled", false);
                 preferences.edit().putBoolean("trustServer", trustServer).apply();
                 return trustServer;
+            case "alwaysEmptySignGet":
+                return alwaysEmptySign;
+            case "alwaysEmptySignSet":
+                alwaysEmptySign = payload.optBoolean("enabled", false);
+                return alwaysEmptySign;
             case "homeStats":
                 return wrap(postSigned("/ws/student/statisticUsedInfo", params(
                         "studentId", requireSession("studentId"))));
@@ -2037,6 +2044,8 @@ final class MsykApiClient {
     }
 
     private String requestSign() {
+        if (alwaysEmptySign) return "";
+
         String sign = sessionValue("sessionSign");
         // 安徽平板登录沿用原版空 sign 请求，密码登录仍必须具备服务端签名。
         if (sign.isEmpty() && !"id".equals(sessionValue("loginMode"))) {

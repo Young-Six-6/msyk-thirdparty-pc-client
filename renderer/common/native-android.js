@@ -511,6 +511,8 @@
     changePassword: (payload) => invoke('changePassword', payload),
     trustServerGet: () => invoke('trustServerGet'),
     trustServerSet: (enabled) => invoke('trustServerSet', { enabled: !!enabled }),
+    alwaysEmptySignGet: () => invoke('alwaysEmptySignGet'),
+    alwaysEmptySignSet: (enabled) => invoke('alwaysEmptySignSet', { enabled: !!enabled }),
     homeStats: () => invoke('homeStats'),
     hwSubjects: () => invoke('hwSubjects'),
     hwList: (payload) => invoke('hwList', payload),

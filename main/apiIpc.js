@@ -38,6 +38,9 @@ function readSavedLoginProfiles(savedLogin) {
 }
 
 function registerApiIpc(ipcMain, apiClient) {
+  // 运行时设置不落盘，应用每次启动都会恢复关闭。
+  apiClient.setAlwaysEmptySign(false);
+
   ipcMain.handle('app:openExternal', async (event, value = '') => {
     try {
       const url = new URL(String(value || '').trim());
@@ -62,6 +65,11 @@ function registerApiIpc(ipcMain, apiClient) {
     writeStore({ trustServer });
     return trustServer;
   });
+
+  ipcMain.handle('alwaysEmptySign:get', () => apiClient.getAlwaysEmptySign());
+  ipcMain.handle('alwaysEmptySign:set', (event, enabled) => (
+    apiClient.setAlwaysEmptySign(enabled)
+  ));
 
   ipcMain.handle('api:login', async (event, payload = {}) => {
     try {

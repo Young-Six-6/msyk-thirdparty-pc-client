@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   changePassword: (payload) => ipcRenderer.invoke('account:changePassword', payload),
   trustServerGet: () => ipcRenderer.invoke('trustServer:get'),
   trustServerSet: (enabled) => ipcRenderer.invoke('trustServer:set', !!enabled),
+  alwaysEmptySignGet: () => ipcRenderer.invoke('alwaysEmptySign:get'),
+  alwaysEmptySignSet: (enabled) => ipcRenderer.invoke('alwaysEmptySign:set', !!enabled),
 
   // ===== home =====
   homeStats: () => ipcRenderer.invoke('home:stats'),

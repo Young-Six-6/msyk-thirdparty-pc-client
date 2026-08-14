@@ -85,6 +85,18 @@
       <div class="security-warning" id="trustServerNotice" hidden>
         开启后无法确认登录响应来自可信服务器，仅用于兼容异常环境。
       </div>
+      <div class="row clickable risky-setting" id="alwaysEmptySignRow" role="switch" aria-checked="false" tabindex="0">
+        <span class="setting-copy">
+          <span class="k">始终留空 sign</span>
+          <span class="setting-description">所有请求均发送空 sign，每次启动自动关闭。可能会导致无法正常使用</span>
+        </span>
+        <span class="v debugValue">
+          <span id="alwaysEmptySignText">关闭</span>
+          <span id="alwaysEmptySignSwitch" class="switch" aria-hidden="true">
+            <span class="switch-dot"></span>
+          </span>
+        </span>
+      </div>
     </div>
   </div>
 
