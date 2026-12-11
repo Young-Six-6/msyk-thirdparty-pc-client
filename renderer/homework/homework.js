@@ -130,106 +130,6 @@ async function loadSubjects() {
   }
 }
 
-function toWpStatic(u) {
-  if (!u) return '';
-  if (/^https?:\/\//i.test(u)) return u;
-  return `https://msyk.wpstatic.cn/${String(u).replace(/^\/+/, '')}`;
-}
-
-function isPptResource(resource) {
-  const title = String(resource?.resTitle || resource?.title || resource?.fileName || '');
-  return Number(resource?.resourceType) === 5 || /\.pptx?$/i.test(title);
-}
-
-function toPptPageUrl(path) {
-  const url = toWpStatic(path);
-  if (!url) return '';
-  return `${url}${url.includes('?') ? '&' : '?'}x-oss-process=image/rotate,0`;
-}
-
-async function resolveReadMaterials(resList) {
-  const urls = [];
-  const resIds = [];
-  const errors = [];
-
-  for (const resource of resList) {
-    const resourceId = String(resource?.id || resource?.resourceId || '');
-
-    if (!isPptResource(resource)) {
-      const url = resource?.resourceUrl ? toWpStatic(resource.resourceUrl) : '';
-      if (url) {
-        urls.push(url);
-        resIds.push(resourceId);
-      }
-      continue;
-    }
-
-    const pptResourceId = resource?.resourceUrl || resource?.resId;
-    if (!pptResourceId) {
-      errors.push(`${resource?.resTitle || 'PPT'} 缺少资源 ID`);
-      continue;
-    }
-
-    const response = await window.msykAPI.hwPptInfo({
-      pptResourceId,
-      resSource: resource?.resSource ?? 1,
-    });
-    const pages = response?.data?.sqPptConvertList;
-
-    if (!response || response.code !== 200 || !Array.isArray(pages) || !pages.length) {
-      errors.push(response?.msg || `${resource?.resTitle || 'PPT'} 转换图片为空`);
-      continue;
-    }
-
-    pages
-      .slice()
-      .sort((a, b) => Number(a?.displayNum || 0) - Number(b?.displayNum || 0))
-      .forEach((page) => {
-        const url = page?.path ? toPptPageUrl(page.path) : '';
-        if (!url) return;
-        urls.push(url);
-        resIds.push(resourceId);
-      });
-  }
-
-  return { urls, resIds, errors };
-}
-
-function getCardMaterialGroups(info) {
-  const collect = (keys) => keys.flatMap((key) => Array.isArray(info?.[key]) ? info[key] : []);
-  return {
-    questions: collect(['materialRelas', 'dtkMaterialInfoList', 'dtkMaterialList', 'materials']),
-    answers: collect(['analysistList', 'analysisList', 'dtkAnswerMaterialList', 'answerMaterialRelas', 'answerMaterials']),
-  };
-}
-
-function uniqueUrls(urls) {
-  return Array.from(new Set((urls || []).filter(Boolean)));
-}
-
-function isAnswerMaterialVisible(info, answers) {
-  if (info?.isShowAnswer !== undefined && info?.isShowAnswer !== null && info?.isShowAnswer !== '') {
-    return Number(info.isShowAnswer) === 1;
-  }
-  return Array.isArray(answers) && answers.length > 0;
-}
-
-async function isDebugModeEnabled() {
-  try {
-    if (typeof window.msykAPI?.debugGet === 'function') {
-      return !!(await window.msykAPI.debugGet());
-    }
-  } catch (error) {
-    console.warn('[homework] 读取调试模式失败:', error);
-  }
-
-  try {
-    return !!window.MSYK_DEBUG?.get?.();
-  } catch {
-    return false;
-  }
-}
-
 function renderList(data) {
   const list = $('#list');
   const items = data?.sqHomeworkDtoList || [];
@@ -276,174 +176,22 @@ function renderList(data) {
   }).join('');
 
   list.querySelectorAll('.doBtn').forEach((btn) => {
-    btn.addEventListener('click', async (e) => {
-      const card = e.target.closest('.card');
-      const homeworkId = card?.dataset?.id;
-      const modifyNum = Number(card?.dataset?.mod || 0);
-      const hwType = Number(card?.dataset?.type || -1);
-
-      if (!homeworkId) return;
-
-      // homeworkType=7：答题卡
-      if (hwType === 7) {
-        // statu=1：新作业
-        if (state.statu === 1) {
-          window.PrimaryPageTransition.open(`../doHomework/index.html?homeworkId=${encodeURIComponent(
-            homeworkId
-          )}&modifyNum=${encodeURIComponent(modifyNum)}&from=${listFrom}`);
-          return;
-        }
-
-        // 已提交/待批改/已结束：答题卡、题干材料和答案材料使用同一详情页。
-        let cardInfo = null;
-        try {
-          const infoResponse = await window.msykAPI.getHomeworkCardInfo({
-            homeworkId,
-            modifyNum,
-          });
-          if (infoResponse?.code === 200 && infoResponse.data) {
-            cardInfo = infoResponse.data;
-          } else {
-            console.warn('[homework] 获取答题卡材料失败，继续打开答题卡:', infoResponse);
-          }
-        } catch (error) {
-          console.warn('[homework] 获取答题卡材料异常，继续打开答题卡:', error);
-        }
-
-        const materialGroups = getCardMaterialGroups(cardInfo);
-        const showAnswer = cardInfo ? isAnswerMaterialVisible(cardInfo, materialGroups.answers) : true;
-        let debugModeEnabled = false;
-        let debugAnswerResources = [];
-
-        if (cardInfo && !showAnswer) {
-          debugModeEnabled = await isDebugModeEnabled();
-          if (debugModeEnabled) {
-            debugAnswerResources = materialGroups.answers;
-
-            if (!debugAnswerResources.length && typeof window.msykAPI?.getCorrectAnswers === 'function') {
-              try {
-                const debugResponse = await window.msykAPI.getCorrectAnswers({
-                  homeworkId,
-                  modifyNum,
-                });
-                if (debugResponse?.code === 200 && debugResponse.data) {
-                  debugAnswerResources = getCardMaterialGroups(debugResponse.data).answers;
-                } else {
-                  console.warn('[homework] 调试答案材料获取失败:', debugResponse);
-                }
-              } catch (error) {
-                console.warn('[homework] 调试答案材料获取异常:', error);
-              }
-            }
-          }
-        }
-
-        const resp = await window.msykAPI.hwCardPreviewUrl({
-          homeworkId,
-          modifyNum,
-          isShowAnswer: showAnswer ? 1 : 0,
-          endHomeworkModel: 1,
-        });
-
-        if (!resp || resp.code !== 200 || !resp.data?.url) {
-          alert(resp?.msg || '生成作业预览链接失败');
-          return;
-        }
-
-        const detailParams = new URLSearchParams({
-          url: resp.data.url,
+    btn.addEventListener('click', async (event) => {
+      const card = event.target.closest('.card');
+      if (!card?.dataset?.id || btn.disabled) return;
+      btn.disabled = true;
+      try {
+        await window.HomeworkNavigation.open({
+          homeworkId: card.dataset.id,
+          modifyNum: card.dataset.mod || 0,
+          homeworkType: Number(card.dataset.type ?? -1),
+          statu: state.statu,
           from: listFrom,
         });
-
-        if (cardInfo) {
-          const [questionResult, answerResult, debugAnswerResult] = await Promise.all([
-            resolveReadMaterials(materialGroups.questions),
-            showAnswer ? resolveReadMaterials(materialGroups.answers) : Promise.resolve({ urls: [], errors: [] }),
-            debugModeEnabled && debugAnswerResources.length
-              ? resolveReadMaterials(debugAnswerResources)
-              : Promise.resolve({ urls: [], errors: [] }),
-          ]);
-          const questionUrls = uniqueUrls(questionResult.urls);
-          const answerUrls = uniqueUrls(answerResult.urls);
-          const debugAnswerUrls = uniqueUrls(debugAnswerResult.urls);
-
-          detailParams.set('detailModes', '1');
-          detailParams.set('questionUrls', JSON.stringify(questionUrls));
-          detailParams.set('answerUrls', JSON.stringify(answerUrls));
-          detailParams.set('answerState', showAnswer ? (answerUrls.length ? 'available' : 'empty') : 'hidden');
-
-          if (debugModeEnabled && debugAnswerUrls.length) {
-            detailParams.set('debugForceAllowed', '1');
-            detailParams.set('debugAnswerUrls', JSON.stringify(debugAnswerUrls));
-          }
-
-          [...(questionResult.errors || []), ...(answerResult.errors || []), ...(debugAnswerResult.errors || [])]
-            .forEach((error) => console.warn('[homework] 材料解析失败:', error));
-        }
-
-        window.PrimaryPageTransition.open(`../homeworkDetail/index.html?${detailParams.toString()}`);
-        return;
-      }
-
-      // homeworkType=5：HTM/图片直接加载；PPT 按原版流程换取逐页图片。
-      if (hwType === 5) {
-        const st = await window.msykAPI.hwStatus({ homeworkId, modifyNum });
-        if (!st || st.code !== 200) {
-          alert(st?.msg || 'homeworkStatus 失败');
-          return;
-        }
-
-        const resList = st.data?.resourceList || [];
-        const resolved = await resolveReadMaterials(resList);
-        const urlArr = resolved.urls;
-
-        if (!urlArr.length) {
-          alert(resolved.errors[0] || '未找到可阅读的作业材料');
-          return;
-        }
-
-        const debugModeEnabled = state.statu !== 1 && await isDebugModeEnabled();
-        const detailParams = new URLSearchParams({
-          homeworkId,
-          modifyNum: String(modifyNum),
-          isRead: '1',
-          readOnly: state.statu === 1 || debugModeEnabled ? '0' : '1',
-          urls: JSON.stringify(urlArr),
-          resIds: JSON.stringify(resolved.resIds),
-          from: listFrom,
-        });
-        window.PrimaryPageTransition.open(`../homeworkDetail/index.html?${detailParams.toString()}`);
-        return;
-      }
-
-      const st = await window.msykAPI.hwStatus({ homeworkId, modifyNum });
-      if (st && st.code === 200) {
-        const resList = st.data?.resourceList || [];
-        const urlArr = resList
-          .map(x => x?.resourceUrl ? toWpStatic(x.resourceUrl) : '')
-          .filter(u => u);
-
-        if (urlArr.length) {
-          const urlsJson = encodeURIComponent(JSON.stringify(urlArr));
-          window.PrimaryPageTransition.open(`../homeworkDetail/index.html?urls=${urlsJson}&from=${listFrom}`);
-          return;
-        }
-      }
-
-      // 兜底：hwCardPreviewUrl（仍然单 URL）
-      {
-        const resp = await window.msykAPI.hwCardPreviewUrl({
-          homeworkId,
-          modifyNum,
-          isShowAnswer: state.statu === 1 ? 0 : 1,
-          endHomeworkModel: state.statu === 1 ? 0 : 1,
-        });
-
-        if (!resp || resp.code !== 200 || !resp.data?.url) {
-          alert(resp?.msg || '生成作业链接失败');
-          return;
-        }
-        window.PrimaryPageTransition.open(`../homeworkDetail/index.html?url=${encodeURIComponent(resp.data.url)}&from=${listFrom}`);
+      } catch (error) {
+        alert(error?.message || '打开作业失败');
+      } finally {
+        btn.disabled = false;
       }
     });
   });

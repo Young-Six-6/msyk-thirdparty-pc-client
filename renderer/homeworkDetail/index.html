@@ -7,6 +7,7 @@
   <script src="../common/theme.js"></script>
   <script src="../common/native-android.js?v=1.7.2"></script>
   <script src="../common/platform.js?v=1.7.2"></script>
+  <script src="../common/homework-navigation.js"></script>
   <link rel="stylesheet" href="../common/theme.css">
   <link rel="stylesheet" href="./homeworkDetail.css">
   <link rel="stylesheet" href="../common/responsive.css">
@@ -465,7 +466,7 @@
     async function goBack() {
       // 阅读模式：先报当前题用时
       await reportCurrentQTime();
-      location.replace('../main/index.html?page=homework');
+      location.replace(window.HomeworkNavigation.returnUrl(location.search));
     }
 
     document.getElementById('backBtn').addEventListener('click', goBack);

@@ -990,6 +990,10 @@ final class MsykApiClient {
                 "unitId", requireSession("unitId"),
                 "endHomeworkModel", value(payload, "endHomeworkModel", "1"),
                 "modifyNum", value(payload, "modifyNum", "0"));
+        // Explicit JSON null selects the original app's correction entry (no flag).
+        if (payload.has("endHomeworkModel") && payload.isNull("endHomeworkModel")) {
+            signed.remove("endHomeworkModel");
+        }
         String salt = String.valueOf(System.currentTimeMillis());
         String sign = requestSign();
         Map<String, String> query = new LinkedHashMap<>(signed);

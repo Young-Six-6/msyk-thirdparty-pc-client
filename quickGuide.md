@@ -64,7 +64,9 @@ APK 位于 `android/app/build/outputs/apk/debug/`。Gradle 的 `syncWebAssets` �
 | `renderer/studyCircle/` | 学习圈答疑置辩、典型案例与项目化学习；包含列表、详情、讨论及材料查看。 |
 | `renderer/systemExercise/` | 系统练习范围选择、官方题目页作答、逐题保存与最终提交。 |
 | `renderer/schoolExercise/` | 校本练习开通校验、校本教材/章节选择、题目作答与练习结果保存。 |
-| `renderer/me/` | “我的”页面。 |
+| `renderer/me/` | “我的”页面；调试模式下提供 OSS 工具与作业 ID 跳转两个同级入口。 |
+| `renderer/homeworkJump/` | 手动选择作业 ID、进入状态、作业类型、订正次数、答案与预览参数；不自动识别或覆盖所选参数。 |
+| `renderer/common/homework-navigation.js` | 作业列表和 ID 跳转共用的打开逻辑、材料解析及显式返回路径。 |
 | `renderer/doHomework/` | 答题、保存、回读、上传和提交。 |
 | `renderer/homeworkDetail/` | 阅读作业及题干/答案材料查看。 |
 | `renderer/login/` | 登录、记住用户名/密码和自定义 MAC。 |
@@ -86,6 +88,8 @@ APK 位于 `android/app/build/outputs/apk/debug/`。Gradle 的 `syncWebAssets` �
 4. 页宽、轨道宽度和移动端布局：`renderer/main/main.css` 及公共响应式样式。
 
 一级页面跳转使用 `PrimaryPageTransition.navigate(...)`；从一级页面打开答题、详情、设置等独立页面，使用 `PrimaryPageTransition.open(...)`。不要依赖 `history.back()` 返回业务入口，否则材料翻页或中间跳转会把用户带回错误页面。
+
+作业 ID 跳转的参数由用户手动决定，不查询作业来推断类型或改写参数。进入状态采用列表 API 的 `statu`：未提交=1、已结束=4、待订正=3、待批改=2；不要与原 App 的 `listType`（0/1/2/3）混用。预览参数 `endHomeworkModel` 默认分别为 0、1、不传、0，用户可手动覆盖；双端 API 使用 JSON `null` 表示完全不传该参数，签名也必须排除它。
 
 ## 6. 新增或修改接口
 
@@ -155,6 +159,7 @@ node --check main/main.js
 node --check main/apiClient.js
 node --check main/apiIpc.js
 node --check preload/preload.js
+node --test tests/homework-navigation.test.js
 ```
 
 提交前再确认没有加入 `node_modules/`、`dist/`、Android 构建目录、密钥、明文密码、会话签名、真实账号数据

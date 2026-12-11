@@ -243,7 +243,7 @@ function toast(msg, duration = 1800) {
 }
 
 $('#backBtn')?.addEventListener('click', () => {
-	location.replace('../main/index.html?page=homework');
+	location.replace(window.HomeworkNavigation.returnUrl(location.search));
 });
 
 const ctx = {

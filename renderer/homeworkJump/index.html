@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover">
+  <title>作业 ID 跳转</title>
+  <link rel="stylesheet" href="../common/theme.css">
+  <link rel="stylesheet" href="../ossToolkit/ossToolkit.css">
+  <link rel="stylesheet" href="./homeworkJump.css">
+  <link rel="stylesheet" href="../common/responsive.css">
+  <link rel="stylesheet" href="../common/material3-mobile.css">
+  <script src="../common/theme.js"></script>
+  <script>window.Theme?.initTheme();</script>
+</head>
+<body data-page="homework-jump">
+  <header class="tool-topbar topbar">
+    <button class="icon-btn" id="backBtn" type="button" aria-label="返回我的" title="返回">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"></path></svg>
+    </button>
+    <div class="tool-title">
+      <strong>作业 ID 跳转</strong>
+      <span>调试模式</span>
+    </div>
+  </header>
+
+  <main class="tool-main jump-main">
+    <section class="card jump-card" aria-labelledby="jumpTitle">
+      <div class="section-heading">
+        <h1 id="jumpTitle">打开指定作业</h1>
+        <p>手动填写作业 ID 和跳转参数，使用当前登录账号打开作业。</p>
+      </div>
+      <form id="jumpForm" novalidate>
+        <fieldset class="jump-fields" id="jumpFields" disabled>
+          <label class="homework-field jump-id">
+            <span>作业 ID</span>
+            <input id="homeworkId" name="homeworkId" type="text" inputmode="numeric" pattern="[0-9]+" autocomplete="off" placeholder="输入作业 ID" required>
+          </label>
+          <label class="homework-field">
+            <span>进入状态</span>
+            <select id="entryStatu" name="entryStatu" aria-describedby="stateHint" required>
+              <option value="4" selected>已结束</option>
+              <option value="1">未提交（新作业）</option>
+              <option value="3">待订正</option>
+              <option value="2">待批改（已提交）</option>
+            </select>
+          </label>
+          <label class="homework-field">
+            <span>作业类型</span>
+            <select id="homeworkType" name="homeworkType" required>
+              <option value="7" selected>答题卡</option>
+              <option value="5">阅读材料</option>
+              <option value="0">预习作业</option>
+              <option value="1">复习作业</option>
+              <option value="3">课后作业</option>
+              <option value="6">小测</option>
+            </select>
+          </label>
+          <p class="jump-hint" id="stateHint"></p>
+
+          <details class="jump-options" id="advancedOptions">
+            <summary>更多跳转参数</summary>
+            <div class="jump-options-grid">
+              <label class="homework-field">
+                <span>订正次数（modifyNum）</span>
+                <input id="modifyNum" name="modifyNum" type="text" inputmode="numeric" pattern="[0-9]+" autocomplete="off" value="0" required>
+              </label>
+              <label class="homework-field">
+                <span>显示答案（isShowAnswer）</span>
+                <select id="showAnswer" name="showAnswer">
+                  <option value="0" selected>不显示（0）</option>
+                  <option value="1">显示（1）</option>
+                </select>
+              </label>
+              <label class="homework-field jump-preview-mode">
+                <span>预览模式（endHomeworkModel）</span>
+                <select id="previewMode" name="previewMode" aria-describedby="previewHint">
+                  <option value="state" id="statePreviewOption" selected>按进入状态</option>
+                  <option value="1">结束模式（1）</option>
+                  <option value="0">非结束模式（0）</option>
+                  <option value="omit">不传此参数（订正模式）</option>
+                </select>
+              </label>
+              <p class="jump-hint" id="previewHint">答案与预览模式用于答题卡查看及预览链接；未提交的答题卡进入现有作答页。</p>
+            </div>
+          </details>
+
+          <p class="jump-note">不自动识别或覆盖你选择的参数。所选状态仅决定打开方式，实际可用操作以服务端返回为准。</p>
+          <button class="primary-btn jump-submit" id="jumpBtn" type="submit">跳转作业</button>
+        </fieldset>
+      </form>
+      <div class="jump-status" id="jumpStatus" role="status" aria-live="polite">正在检查登录状态...</div>
+    </section>
+  </main>
+
+  <script src="../common/native-android.js?v=1.7.2"></script>
+  <script src="../common/platform.js?v=1.7.2"></script>
+  <script src="../common/homework-navigation.js"></script>
+  <script src="./homeworkJump.js"></script>
+</body>
+</html>

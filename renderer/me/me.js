@@ -34,8 +34,10 @@ const $ = (s) => document.querySelector(s);
   if (debugPanel) {
     debugPanel.classList.toggle('debug-hidden', !debugEnabled);
   }
-  const ossToolkitEntry = $('#ossToolkitEntry');
-  if (ossToolkitEntry) ossToolkitEntry.hidden = !debugEnabled;
+  for (const selector of ['#ossToolkitEntry', '#homeworkJumpEntry']) {
+    const entry = $(selector);
+    if (entry) entry.hidden = !debugEnabled;
+  }
 
   if (pre && debugEnabled) {
     pre.textContent = JSON.stringify(s, null, 2);
@@ -57,4 +59,7 @@ $('#aboutEntry')?.addEventListener('click', () => {
 });
 $('#ossToolkitEntry')?.addEventListener('click', () => {
   window.PrimaryPageTransition.open('../ossToolkit/index.html?from=me');
+});
+$('#homeworkJumpEntry')?.addEventListener('click', () => {
+  window.PrimaryPageTransition.open('../homeworkJump/index.html');
 });

@@ -1769,6 +1769,8 @@ class ApiClient {
       modifyNum: String(modifyNum ?? 0),
     };
 
+    // The original app omits endHomeworkModel entirely for the correction entry.
+    if (endHomeworkModel === null) delete paramsForKey.endHomeworkModel;
     const key = buildKey(paramsForKey, salt, sign, this.secretKey);
 
     const u = new URL('https://www.msyk.cn/webview/newQuestion/studentHomeworkCardPreview');
@@ -1776,7 +1778,7 @@ class ApiClient {
     u.searchParams.set('homeworkId', String(homeworkId));
     u.searchParams.set('isShowAnswer', String(isShowAnswer));
     u.searchParams.set('unitId', unitId);
-    u.searchParams.set('endHomeworkModel', String(endHomeworkModel));
+    if (endHomeworkModel !== null) u.searchParams.set('endHomeworkModel', String(endHomeworkModel));
     u.searchParams.set('modifyNum', String(modifyNum));
     u.searchParams.set('salt', salt);
     u.searchParams.set('sign', sign);
